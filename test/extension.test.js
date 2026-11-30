@@ -23,6 +23,7 @@ const SID_A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const SID_OTHER = 'bbbbbbbb-2222-4222-8222-222222222222';
 const SID_REST = 'cccccccc-3333-4333-8333-333333333333';
 const SID_GONE = 'abababab-7777-4777-8777-777777777777';
+const SID_SHARE = 'acacacac-8888-4888-8888-888888888888';
 const HOUR = 60 * 60000;
 const other = path.join(home, 'work', 'other-app');
 const fEdit = path.join(project, 'app.js');
@@ -235,6 +236,47 @@ test('상태 표시줄 대화 크기: 사용량 바로 오른쪽, 열린 세션 
   fs.unlinkSync(goneFile);
   await refresh();
   await waitFor(() => !web.lastPayload().mine.some((r) => r.sid === SID_GONE), '시험용 세션 지움');
+});
+
+test('다른 세션에 대화 보여 주기: 비밀값을 가린 Markdown 파일을 나만 읽게 저장하고, 그 경로를 담은 한 줄을 복사', async () => {
+  const refresh = () => stub.commands.get('claudeSessionChanges.refresh')();
+  const say = (ts, text) => ({ type: 'assistant', message: { id: 'm' + ts, role: 'assistant', content: [{ type: 'text', text }] }, cwd: project, timestamp: new Date(ts).toISOString() });
+  const shareFile = fx.claudeSession(home, project, SID_SHARE, [
+    rec.user(project, now - 5 * MIN, 'Deploy it. token=abcd1234efgh5678 is the key'),
+    rec.aiTitle(SID_SHARE, 'Share me'),
+    say(now - 4 * MIN, 'Checking the release script first.'),
+    rec.toolUse(project, now - 4 * MIN + 1000, 't_ls', 'Bash', { command: 'ls scripts', description: 'List scripts' }),
+    rec.toolResult(now - 4 * MIN + 2000, 't_ls', rec.bashResult({ stdout: 'TOOL-OUTPUT-SHOULD-NOT-APPEAR' })),
+    say(now - 3 * MIN, 'Done. Nothing else for you to do.'),
+  ]);
+  await refresh();
+  await waitFor(() => web.lastPayload().mine.some((r) => r.sid === SID_SHARE), '공유할 세션 읽기');
+  const m = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(web.view.webview.html);
+  assert.match(m[1], /btn\('share', strings\.share, linkIcon\)/, '세션 줄에 공유 단추');
+  stub.state.clipboard = '';
+  web.send({ type: 'share', sid: SID_SHARE });
+  await waitFor(() => stub.state.clipboard, '복사');
+  const out = path.join(home, '.claude', 'session-watchtower', 'shared', SID_SHARE + '.md');
+  assert.strictEqual(stub.state.clipboard, `Please read the conversation of the session "Share me" in this file: ${out}`);
+  const md = fs.readFileSync(out, 'utf8');
+  assert.match(md, /^# Share me\n/);
+  assert.match(md, /## User · [^\n]*\n\nDeploy it\. token=/, '내 말');
+  assert.doesNotMatch(md, /abcd1234efgh5678/, '비밀값은 가린다');
+  assert.match(md, /## Claude · [^\n]*\n\nChecking the release script first\./, 'Claude 글');
+  assert.match(md, /- `Bash` /, '도구는 한 줄 요약');
+  assert.doesNotMatch(md, /TOOL-OUTPUT-SHOULD-NOT-APPEAR/, '도구 결과는 넣지 않는다');
+  assert.match(md, /last 2 messages|last 3 messages/, '머리말에 말 개수');
+  if (process.platform !== 'win32') {
+    assert.strictEqual(fs.statSync(out).mode & 0o077, 0, '대화 파일은 나만 읽는다');
+    assert.strictEqual(fs.statSync(path.dirname(out)).mode & 0o077, 0, '폴더도 나만');
+  }
+  stub.state.clipboard = '';
+  web.send({ type: 'share', sid: 'ffffffff-0000-4000-8000-000000000000' });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(stub.state.clipboard, '', '없는 세션은 아무것도 복사하지 않는다');
+  fs.unlinkSync(shareFile);
+  await refresh();
+  await waitFor(() => !web.lastPayload().mine.some((r) => r.sid === SID_SHARE), '시험용 세션 지움');
 });
 
 test('세션을 누르면 Claude 대화 열기, 새 세션 열기', async () => {

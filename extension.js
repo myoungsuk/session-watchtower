@@ -639,6 +639,45 @@ function summaryOf(s) {
 function summaryMarkdown(list, heading) {
   return [`## ${heading}`, '', ...list.map((s) => summaryOf(s) + '\n')].join('\n').trimEnd() + '\n';
 }
+// 다른 세션에게 이 세션의 대화를 읽히기(11-30 사용자 "다른 세션에 대화내용 보라고"). claude.ai Remote Control 주소는
+// 로그인한 브라우저에서만 열려 다른 Claude 세션이 읽지 못한다 → 대화 끝부분(내 말·Claude 글·도구 한 줄)을 비밀값을 가린
+// Markdown 파일로 저장하고 그 경로를 담은 한 줄을 복사한다. 원본 기록(jsonl)은 도구 결과까지 들어 있어 크고 비밀값이 그대로다
+const SHARE_TALK = 80;
+function shareDir() { return path.join(os.homedir(), '.claude', 'session-watchtower', 'shared'); }
+async function shareConversation(sid) {
+  const s = raw.find((x) => x.sid === sid);
+  if (!s || !s.file) { vscode.window.showInformationMessage(L('This session has no conversation record to share.')); return ''; }
+  const T = require('./board/lib/transcript');
+  let conv;
+  try { conv = T.conversationTail(s.file, SHARE_TALK, true); } catch { conv = { items: [], more: false }; }
+  if (!conv.items.length) { vscode.window.showInformationMessage(L('This session has no conversation record to share.')); return ''; }
+  const title = T.maskSecrets(String(s.title || sid.slice(0, 8))).replace(/\s+/g, ' ').slice(0, 200);
+  const agentName = String(sid).startsWith('codex:') ? 'Codex' : 'Claude';
+  const talk = conv.items.filter((x) => x.role !== 'tool').length;
+  const out = ['# ' + title, '', '> ' + L('Conversation of this session, last {0} messages. Secrets are masked; tool results are left out; written {1}.', talk, fmtTime(Date.now()))];
+  if (s.cwd) out.push('> ' + L('Folder: {0}', s.cwd));
+  if (conv.more) out.push('> ' + L('Earlier messages are not included.'));
+  out.push('');
+  for (const it of conv.items) {
+    if (it.role === 'tool') { out.push('- `' + it.name + '` ' + String(it.text || '').replace(/\s+/g, ' ')); continue; }
+    out.push('', '## ' + (it.role === 'user' ? L('User') : agentName) + (it.ts ? ' · ' + fmtTime(it.ts) : ''), '', String(it.text || ''), '');
+  }
+  const dir = shareDir();
+  const file = path.join(dir, String(sid).replace(/[^A-Za-z0-9-]/g, '_') + '.md');
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, out.join('\n').replace(/\n{3,}/g, '\n\n') + '\n', { mode: 0o600 });
+    fs.chmodSync(file, 0o600); // 전에 만든 파일은 mode가 바뀌지 않는다
+  } catch (e) {
+    vscode.window.showWarningMessage(L('Could not write the conversation file: {0}', String((e && e.message) || e)));
+    return '';
+  }
+  const text = L('Please read the conversation of the session "{0}" in this file: {1}', title, file);
+  await vscode.env.clipboard.writeText(text);
+  vscode.window.showInformationMessage(L('Copied a line that points another session to this conversation ({0} messages). Paste it into that session.', talk));
+  return file;
+}
+
 async function copySummary(arg) {
   const sid = sidOf(arg);
   const s = model.find((x) => x.sid === sid);
@@ -2849,6 +2888,7 @@ function sessionsPayload() {
     archive: L('Archive'), unarchive: L('Restore from archive'), archivedTitle: L('Archived'), archiveRule: L('Choose when sessions move to Archived'),
     loadChanges: L("Load this session's changed files"),
     rename: L('Rename session'),
+    share: L('Copy this conversation for another session'),
     overlapTip: L('{0} file(s) here were also changed by another session. Click to compare or stop the warning.', '{0}'),
     searchInside: L('Press Enter to search inside conversations'),
     boardPc: L('Open the phone board in this computer\'s browser'),
@@ -2948,6 +2988,7 @@ class SessionsWebview {
       else if (m.type === 'unarchive' && typeof m.sid === 'string') setArchived(m.sid, false);
       else if (m.type === 'pickArchive') pickArchiveAfter();
       else if (m.type === 'rename' && typeof m.sid === 'string') renameSession(m.sid);
+      else if (m.type === 'share' && typeof m.sid === 'string') shareConversation(m.sid);
       else if (m.type === 'searchText' && typeof m.q === 'string') searchConversations(m.q);
       else if (m.type === 'group' && typeof m.sid === 'string') addToGroup(m.sid);
       else if (m.type === 'ungroup' && typeof m.sid === 'string') removeFromGroup(m.sid);
@@ -3202,12 +3243,14 @@ function sessionsHtml(webview) {
   const tagIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2 2.5h5.5L14 9l-5 5-6.5-6.5z"/><circle cx="5.2" cy="5.7" r="1"/></svg>';
   const boardIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M2 6h12M6.5 6v7.5"/></svg>';
   const trashIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9"/></svg>';
+  const linkIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.9.9"/><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9"/></svg>';
   const gearIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>';
   function row(r, inArchive) {
     const btn = (act, label, svg) => '<button class="act" data-act="' + act + '" data-sid="' + esc(r.sid) + '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' + svg + '</button>';
     // 보는 기간 안에 바꾼 파일이 없는 세션은 "불러오기" 단추(그 세션의 마지막 작업분을 읽어 온다)
     const acts = (r.team ? btn('role', strings.setRole, tagIcon) + btn('ungroup', strings.removeFromGroup, groupOutIcon) : btn('group', strings.addToGroup, groupAddIcon))
       + btn('rename', strings.rename, pencilIcon)
+      + btn('share', strings.share, linkIcon)
       + (inArchive ? '' : r.files ? btn('review', strings.review, reviewIcon) + btn('reveal', strings.showChanges, icon) : btn('reveal', strings.loadChanges, icon))
       + (inArchive ? btn('unarchive', strings.unarchive, restoreIcon) : btn('archive', strings.archive, archiveIcon));
     const ds = diffstat(r.add || 0, r.del || 0);

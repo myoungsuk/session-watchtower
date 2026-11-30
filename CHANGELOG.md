@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.44.0
+
+- **Show a session's conversation to another session.** A new link button on each session row writes the recent conversation (up to the last 80 messages) to `~/.claude/session-watchtower/shared/<session>.md` and copies a line asking the other session to read that file. Secrets are masked with the same rules as the phone board, tool results are left out, and the file and folder are readable only by you. Another session on the same computer can read it directly; a Claude Remote Control link was not used because only a signed-in browser can open it.
+
 ## 0.43.6
 
 - **Windows: files Claude edited no longer show as unexplained changes on the group board.** Session logs write the drive letter as `c:\…` and git writes `C:\…`. The board compared them letter for letter, so a file a session had just edited appeared under changes no session explains, and that session's *Uncommitted* column stayed empty. Paths are now compared case-insensitively on Windows, as the rest of the extension already did.
