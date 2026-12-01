@@ -997,6 +997,7 @@ function removeFromGroup(arg) {
 // Claude Code의 /clear는 같은 프로세스에서 세션 ID만 바꾸고 새 기록 파일을 시작한다(첫 사용자 기록이 /clear 명령).
 // 그룹은 세션 ID로 기억하므로 그대로 두면 새 세션이 그룹 밖으로 나오고 역할 꼬리표도 빠진다.
 // 이어받았다고 보는 경우(새 기록이 /clear로 시작해야 한다 — /resume으로 다른 세션을 연 것은 이어받지 않는다):
+//   ⓪ 새 기록의 출처 기록(derived-from)에 /clear 전 세션이 적혀 있다(Claude Code 2.1.333에서 확인. 가장 확실)
 //   ① 실행 중 목록에서 같은 프로세스(pid + 시작 시각)의 세션 ID가 옛 세션 → 새 세션으로 바뀌었다(창이 열린 동안 본 것, globalState에 남긴다)
 //   ② 그 순간을 못 봤으면(창을 다시 불러오던 중 등): 같은 기록 폴더·작업 폴더에서 옛 기록이 끝난 시각과 새 기록의 /clear 시각이
 //      몇 초 안이고, 그런 옛 세션이 하나뿐이다(지금 다른 프로세스에서 돌고 있는 세션은 빼고)
@@ -1011,10 +1012,18 @@ function clearPairs(list) {
   const bySid = new Map(list.map((x) => [x.sid, x]));
   const seen = Object.assign({}, (ctx && ctx.globalState.get(PROC_SIDS_KEY)) || {});
   let changed = false;
+  // ⓪ Claude Code가 새 기록에 남긴 출처 기록(derived-from, via clear)이 있으면 그것을 믿는다.
+  //    옛 세션이 다른 탭에서 다시 열려 살아 있어도, 시각이 어긋나도 짝을 잇는다(그러지 않으면 새 세션이 그룹 밖에 하나 더 생긴다)
+  const fromLog = new Set();
+  for (const x of list) {
+    if (!x.clearFrom || x.agent === 'codex') continue;
+    pairs.push([x.clearFrom, x.sid, 'log']);
+    fromLog.add(x.sid);
+  }
   for (const x of list) {
     if (!x.alive || !x.procKey || x.agent === 'codex') continue;
     const prev = seen[x.procKey];
-    if (prev && prev !== x.sid && x.clearStart) pairs.push([prev, x.sid, 'proc']);
+    if (prev && prev !== x.sid && x.clearStart && !fromLog.has(x.sid)) pairs.push([prev, x.sid, 'proc']);
     if (prev !== x.sid) { seen[x.procKey] = x.sid; changed = true; }
   }
   // 살아 있는 프로세스 것만 남긴다(끝난 프로세스의 pid는 다시 쓰일 수 있다)

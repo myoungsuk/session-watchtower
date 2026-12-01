@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.44.1
+
+- **`/clear` in a group no longer leaves a second session outside the group.** When the old conversation was opened again right after `/clear` (for example by clicking its still-listed row, or a restored tab), Watchtower could not tell which conversation the new one came from, so the new one stayed outside the group and the old one stayed in it. Watchtower now reads the note Claude Code writes at the top of the new conversation (`derived-from`, via `clear`) and hands over the place, role, lead badge and name from that. The old time-and-process checks remain for Claude Code versions without the note.
+
 ## 0.44.0
 
 - **Show a session's conversation to another session.** A new link button on each session row writes the recent conversation (up to the last 80 messages) to `~/.claude/session-watchtower/shared/<session>.md` and copies a line asking the other session to read that file. Secrets are masked with the same rules as the phone board, tool results are left out, and the file and folder are readable only by you. Another session on the same computer can read it directly; a Claude Remote Control link was not used because only a signed-in browser can open it.

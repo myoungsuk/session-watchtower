@@ -24,6 +24,7 @@ const S = {
   old2: 'c1ea0000-0002-4000-8000-000000000002', new2: 'c1ea0000-0002-4000-8000-0000000000a2',
   old3: 'c1ea0000-0003-4000-8000-000000000003', new3: 'c1ea0000-0003-4000-8000-0000000000a3',
   old4: 'c1ea0000-0004-4000-8000-000000000004', res4: 'c1ea0000-0004-4000-8000-0000000000b4',
+  old5: 'c1ea0000-0005-4000-8000-000000000005', new5: 'c1ea0000-0005-4000-8000-0000000000a5',
 };
 // Claude Code가 /clear 뒤 새 기록 맨 앞에 남기는 줄들(안내문 + /clear 명령 + 빈 출력)
 const clearHead = (ts) => [
@@ -46,20 +47,28 @@ setMtime(S.old2, t2);
 const t3 = now - 20 * MIN;
 fx.claudeSession(home, project, S.new3, [...clearHead(t3 + 5 * MIN), rec.user(project, t3 + 5 * MIN + 2000, 'Something else'), rec.aiTitle(S.new3, 'Unrelated')]);
 setMtime(S.old3, t3);
+// 출처 기록이 있는 /clear: old5는 /clear 뒤 다른 탭에서 다시 열려 지금도 실행 중이고 기록도 방금 바뀜(시간·프로세스 판정으로는 짝이 안 됨)
+const t5 = now - 2 * MIN;
+fx.claudeSession(home, project, S.old5, [rec.user(project, now - 50 * MIN, 'Deploy it'), rec.customTitle(S.old5, 'Wing-5')]);
+fx.claudeSession(home, project, S.new5, [
+  { type: 'derived-from', v: 1, sessionId: S.new5, sessions: [{ type: 'claude_code_session', id: S.old5, via: 'clear' }, { type: 'claude_code_session', id: S.old5, via: 'resume' }] },
+  ...clearHead(t5), rec.user(project, t5 + 2000, 'Next deploy'), rec.aiTitle(S.new5, 'Some AI title 5'),
+]);
 // /resume 대상(옛 세션, /clear 기록 없음)
 fx.claudeSession(home, project, S.res4, [rec.user(project, now - 60 * MIN, 'An older task'), rec.aiTitle(S.res4, 'Older task')]);
 
-const sleepers = [spawn('sleep', ['120'], { stdio: 'ignore' }), spawn('sleep', ['120'], { stdio: 'ignore' }), spawn('sleep', ['120'], { stdio: 'ignore' })];
-const [pA, pB, pC] = sleepers.map((x) => x.pid);
+const sleepers = [spawn('sleep', ['120'], { stdio: 'ignore' }), spawn('sleep', ['120'], { stdio: 'ignore' }), spawn('sleep', ['120'], { stdio: 'ignore' }), spawn('sleep', ['120'], { stdio: 'ignore' })];
+const [pA, pB, pC, pD] = sleepers.map((x) => x.pid);
 fx.registerSession(home, pA, S.old1, { status: 'idle', cwd: project, name: 'a', nameSource: 'derived' });
 fx.registerSession(home, pB, S.old4, { status: 'idle', cwd: project, name: 'b', nameSource: 'derived' });
 fx.registerSession(home, pC, S.new2, { status: 'idle', cwd: project, name: 'c', nameSource: 'derived' });
+fx.registerSession(home, pD, S.old5, { status: 'idle', cwd: project, name: 'd', nameSource: 'derived' }); // 다시 열린 옛 세션
 
 const groupsFile = () => path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json');
 const archiveFile = () => path.join(stub.context.globalStorageUri.fsPath, 'archived-sessions.json');
 fs.mkdirSync(path.dirname(groupsFile()), { recursive: true });
 fs.writeFileSync(groupsFile(), JSON.stringify({ groups: [{ id: 'g1', name: 'Team', memo: '', lead: S.old1, at: now, members: {
-  [S.old1]: { role: 'test', at: now }, [S.old2]: { role: 'design', at: now }, [S.old3]: { role: 'plan', at: now }, [S.old4]: { role: 'review', at: now },
+  [S.old1]: { role: 'test', at: now }, [S.old2]: { role: 'design', at: now }, [S.old3]: { role: 'plan', at: now }, [S.old4]: { role: 'review', at: now }, [S.old5]: { role: 'deploy', at: now },
 } }] }));
 const groups = () => JSON.parse(fs.readFileSync(groupsFile(), 'utf8')).groups[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -86,6 +95,12 @@ test('창이 못 본 /clear: 같은 폴더에서 옛 기록이 끝난 몇 초 �
   assert.ok(JSON.parse(fs.readFileSync(archiveFile(), 'utf8')).archived[S.old2], '옛 세션은 보관함으로');
   // 새 세션 제목이 AI 제목이어도 그룹에 남긴 옛 이름으로 보인다(보드 표의 이름과 짝이 맞게)
   await waitFor(() => team() && team().rows.some((r) => r.sid === S.new2 && r.title === 'Wing-4'), '새 세션이 옛 이름으로');
+});
+
+test('출처 기록(derived-from)에 /clear 전 세션이 적혀 있으면, 옛 세션이 다시 열려 실행 중이어도 새 세션이 자리·역할·이름을 이어받는다', async () => {
+  const g = await waitFor(() => { const x = groups(); return x.members[S.new5] && x; }, 'new5가 그룹에');
+  assert.deepStrictEqual([g.members[S.new5].role, g.members[S.new5].name], ['deploy', 'Wing-5']);
+  assert.ok(!g.members[S.old5], '옛 세션은 그룹에서 빠진다(그룹 밖에 새 세션이 하나 더 생기지 않는다)');
 });
 
 test('시간 차가 큰 /clear 세션과 /clear 기록이 없는 세션은 이어받지 않는다', () => {

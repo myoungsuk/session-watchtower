@@ -197,6 +197,7 @@ function noteTool(st, tool) {
 const K_TOOLUSEID = B('"tool_use_id":"');
 const K_ENTRY = B('"entrypoint":"');
 const K_CUSTOM = B('"type":"custom-title"');
+const K_DERIVED = B('"type":"derived-from"');
 const K_AI = B('"type":"ai-title"');
 const K_USER = B('"type":"user"');
 const K_STDOUT = B('"stdout"');
@@ -391,6 +392,7 @@ function newFileState(d) {
     firstPrompt: null,
     clearStart: false, // 이 기록이 /clear로 시작했다(같은 프로세스가 세션 ID만 바꿔 새로 시작한 기록)
     clearTs: 0, // 그 /clear 기록의 시각
+    clearFrom: null, // Claude Code가 남긴 출처 기록(derived-from)에 적힌 /clear 전 세션 ID
     cwd: null,
     changes: [],
     pendingBash: new Map(),
@@ -1249,6 +1251,16 @@ function handleLine(st, line, absOffset, headOnly) {
       const o = JSON.parse(line.toString('utf8'));
       if (o.type === 'custom-title' && o.customTitle) st.customTitle = String(o.customTitle);
       if (o.type === 'ai-title' && o.aiTitle) st.aiTitle = String(o.aiTitle);
+    } catch { /* 깨진 줄 */ }
+    return;
+  }
+
+  // 출처 기록: 이 세션이 어느 세션에서 /clear로 갈라져 나왔는지(맨 앞 항목이 바로 앞 세션)
+  if (!st.sub && !st.clearFrom && line.indexOf(K_DERIVED) >= 0 && len < 20000) {
+    try {
+      const o = JSON.parse(line.toString('utf8'));
+      const first = o.type === 'derived-from' && Array.isArray(o.sessions) ? o.sessions[0] : null;
+      if (first && first.via === 'clear' && typeof first.id === 'string' && first.id) st.clearFrom = first.id;
     } catch { /* 깨진 줄 */ }
     return;
   }
@@ -2314,6 +2326,7 @@ function createModel() {
         procKey: reg && reg.pid ? `${reg.pid}:${reg.procStart || ''}` : null,
         clearStart: !!main.clearStart,
         clearTs: main.clearTs || 0,
+        clearFrom: main.clearFrom || null,
         logWrite: main.mtimeMs || 0,
         ...state,
         activity,
