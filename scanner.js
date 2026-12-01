@@ -393,6 +393,8 @@ function newFileState(d) {
     clearStart: false, // 이 기록이 /clear로 시작했다(같은 프로세스가 세션 ID만 바꿔 새로 시작한 기록)
     clearTs: 0, // 그 /clear 기록의 시각
     clearFrom: null, // Claude Code가 남긴 출처 기록(derived-from)에 적힌 /clear 전 세션 ID
+    clearArgs: null, // /clear 뒤에 붙인 글(/clear <이름>). Claude Code는 이 글을 옛 세션의 이름으로 붙인다
+    prevCustomTitle: null, // 지금 이름 바로 전에 붙어 있던 사용자 이름(/clear <이름>으로 바뀌기 전 이름을 되찾을 때 쓴다)
     cwd: null,
     changes: [],
     pendingBash: new Map(),
@@ -1249,7 +1251,11 @@ function handleLine(st, line, absOffset, headOnly) {
   if (!st.sub && (line.indexOf(K_CUSTOM) >= 0 || line.indexOf(K_AI) >= 0) && len < 20000) {
     try {
       const o = JSON.parse(line.toString('utf8'));
-      if (o.type === 'custom-title' && o.customTitle) st.customTitle = String(o.customTitle);
+      if (o.type === 'custom-title' && o.customTitle) {
+        const t = String(o.customTitle);
+        if (st.customTitle && st.customTitle !== t) st.prevCustomTitle = st.customTitle;
+        st.customTitle = t;
+      }
       if (o.type === 'ai-title' && o.aiTitle) st.aiTitle = String(o.aiTitle);
     } catch { /* 깨진 줄 */ }
     return;
@@ -1377,6 +1383,9 @@ function handleLine(st, line, absOffset, headOnly) {
     if (!st.firstPrompt && !st.sub && !st.clearStart && allTextOfUser(o).includes('<command-name>/clear</command-name>')) {
       st.clearStart = true;
       st.clearTs = Date.parse(o.timestamp) || 0;
+      const a = /<command-args>([\s\S]*?)<\/command-args>/.exec(allTextOfUser(o));
+      const args = a ? a[1].replace(/\s+/g, ' ').trim() : '';
+      if (args) st.clearArgs = args.slice(0, 200);
     }
     if (!st.firstPrompt && !o.isMeta && !st.sub) {
       // 도구가 끼워 넣은 안내문을 걷어 낸 뒤의 첫 말(제목이 없을 때 제목 대신 쓴다)
@@ -2327,6 +2336,10 @@ function createModel() {
         clearStart: !!main.clearStart,
         clearTs: main.clearTs || 0,
         clearFrom: main.clearFrom || null,
+        clearArgs: main.clearArgs || null,
+        // /clear로 이어받을 이름을 고를 때 쓴다: 지금 이름 전의 사용자 이름, AI 제목
+        titleBefore: main.prevCustomTitle || null,
+        aiTitle: main.aiTitle || null,
         logWrite: main.mtimeMs || 0,
         ...state,
         activity,

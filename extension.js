@@ -1005,6 +1005,7 @@ function removeFromGroup(arg) {
 // 옛 세션은 그룹에서 빼고 보관함으로 보낸다(나중에 다시 열면 그룹 밖 세션으로 돌아온다). 한 번 이은 짝은 기억해 두고 다시 하지 않는다
 const PROC_SIDS_KEY = 'claudeSessionChanges.procSids';
 const CLEAR_DONE_KEY = 'claudeSessionChanges.clearInherited';
+const CLEAR_TITLES_KEY = 'claudeSessionChanges.clearTitles'; // 그룹 밖 세션이 /clear로 이어받은 이름 { 새 세션: 이름 }
 const CLEAR_GAP_MS = 10000;
 
 function clearPairs(list) {
@@ -1040,10 +1041,25 @@ function clearPairs(list) {
   return pairs.filter(([a, b]) => bySid.has(b) && a !== b);
 }
 
+// /clear 뒤 새 세션이 이어받을 이름. kept: 옛 세션이 이미 이어받아 보여 주던 이름(그룹에 남긴 이름 등)
+// - /clear <이름>: Claude Code(2.1.333)는 그 이름을 옛 세션에 붙인다("the old one stays in /resume"). 새 세션은 그 전 이름을 잇는다
+// - 사용자가 붙인 이름 > 이어받아 보여 주던 이름 > AI 제목. 첫 질문·ID로 만든 임시 제목은 잇지 않는다
+function carriedTitle(old, neu, kept) {
+  kept = normTitle(kept);
+  if (!old) return kept;
+  if (old.titleSource === 'custom') {
+    const namedByClear = neu && neu.clearArgs && normTitle(old.title) === normTitle(neu.clearArgs);
+    if (!namedByClear) return normTitle(old.title);
+    return normTitle(old.titleBefore) || kept || normTitle(old.aiTitle);
+  }
+  return kept || (old.titleSource === 'ai' ? normTitle(old.title) : '');
+}
+
 function inheritCleared(list) {
   if (!ctx) return;
   const pairs = clearPairs(list);
   if (!pairs.length) return;
+  inheritClearedTitles(pairs, list);
   const done = new Set((ctx.globalState.get(CLEAR_DONE_KEY) || []).slice(-300));
   const todo = pairs.filter(([a, b]) => !done.has(a + '>' + b));
   if (!todo.length) return;
@@ -1055,8 +1071,7 @@ function inheritCleared(list) {
       const g = d.groups.find((x) => x.members[oldSid]);
       if (!g || d.groups.some((x) => x.members[newSid])) continue; // 옛 세션이 그룹에 없거나, 새 세션을 이미 어느 그룹에 넣었으면 그대로
       const m = g.members[oldSid];
-      const old = bySid.get(oldSid);
-      const name = old && old.titleSource === 'custom' ? old.title : m.name || '';
+      const name = carriedTitle(bySid.get(oldSid), bySid.get(newSid), m.name || '').slice(0, 200);
       g.members[newSid] = { role: m.role || '', at: Date.now(), ...(name ? { name } : {}) };
       delete g.members[oldSid];
       if (g.lead === oldSid) g.lead = newSid;
@@ -1074,9 +1089,33 @@ function inheritCleared(list) {
   }
 }
 
-// 이어받은 이름: 새 세션에 사용자가 이름을 붙이기 전까지 그룹에 남긴 옛 이름으로 보인다(보드 "세션과 역할" 표의 이름과 짝이 맞게)
+// 그룹 밖 세션도 /clear 뒤 옛 이름을 잇는다(그룹 안 세션은 inheritCleared가 그룹에 이름을 남긴다).
+// 짝마다 한 번만 정한다: 나중에 옛 세션 이름이 바뀌어도 새 세션 이름은 그대로 둔다
+function inheritClearedTitles(pairs, list) {
+  const titles = Object.assign({}, ctx.globalState.get(CLEAR_TITLES_KEY) || {});
+  const bySid = new Map(list.map((x) => [x.sid, x]));
+  const grouped = new Set();
+  for (const g of loadGroups().groups) for (const sid of Object.keys(g.members)) grouped.add(sid);
+  let changed = false;
+  for (const [oldSid, newSid] of pairs) {
+    const neu = bySid.get(newSid);
+    if (!neu || titles[newSid] || neu.titleSource === 'custom') continue;
+    // 그룹 안 옛 세션은 그룹이 이름을 넘긴다(inheritCleared). 옛 세션을 아직 그룹에서 못 옮긴 순간에 여기서 먼저 정하지 않는다
+    if (grouped.has(oldSid) || grouped.has(newSid)) continue;
+    const name = carriedTitle(bySid.get(oldSid), neu, titles[oldSid]).slice(0, 200);
+    if (!name) continue;
+    titles[newSid] = name;
+    changed = true;
+  }
+  if (!changed) return;
+  ctx.globalState.update(CLEAR_TITLES_KEY, Object.fromEntries(Object.entries(titles).slice(-300)));
+}
+
+// 이어받은 이름: 새 세션에 사용자가 이름을 붙이기 전까지 그룹에 남긴 옛 이름(보드 "세션과 역할" 표의 이름과 짝이 맞게)
+// 또는 그룹 밖에서 /clear로 이어받은 이름으로 보인다
 function applyInheritedNames(list) {
   const names = new Map();
+  for (const [sid, t] of Object.entries((ctx && ctx.globalState.get(CLEAR_TITLES_KEY)) || {})) if (typeof t === 'string' && t) names.set(sid, t);
   for (const g of loadGroups().groups) for (const [sid, m] of Object.entries(g.members)) if (m.name) names.set(sid, m.name);
   if (!names.size) return;
   for (const x of list) {

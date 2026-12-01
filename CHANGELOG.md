@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.45.0
+
+- **The name carries over after `/clear`, also outside groups.** The new conversation is listed under the old one's name until you rename it: the name you gave the old one, or else the name it had taken over, or else its AI title (a title made from the first prompt is not carried). Before, only sessions in a group kept a name, and only a name you had set. The name is decided once per `/clear`; renaming the old conversation later does not change the new one. Watchtower only shows the name; Claude Code's own list keeps its own title until you rename the session.
+- **`/clear <name>` keeps the name from before.** Claude Code gives `<name>` to the old conversation (the one that stays in `/resume`), so the new conversation now takes the name the old one had before that, in a group too. Before, it took `<name>`.
+
 ## 0.44.1
 
 - **`/clear` in a group no longer leaves a second session outside the group.** When the old conversation was opened again right after `/clear` (for example by clicking its still-listed row, or a restored tab), Watchtower could not tell which conversation the new one came from, so the new one stayed outside the group and the old one stayed in it. Watchtower now reads the note Claude Code writes at the top of the new conversation (`derived-from`, via `clear`) and hands over the place, role, lead badge and name from that. The old time-and-process checks remain for Claude Code versions without the note.
