@@ -2914,6 +2914,22 @@ function contextGauge(c) {
   const pct = Math.round((c.used / c.window) * 100);
   const n = (x) => (x >= 1e6 ? +(x / 1e6).toFixed(2) + 'M' : Math.round(x / 1000) + 'k');
   const where = c.file ? ' · ' + c.file.replace(os.homedir(), '~') : '';
+  // 압축 뒤 아직 응답이 없으면 마지막 숫자는 압축 전 크기다 → 그 숫자 대신 "압축됨"을 보이고 맨 아래로 보낸다
+  if (c.compacted && c.compacted.est > 0) {
+    // 직전 압축으로 잰 고정 몫을 더한 어림값. 다음 응답이 오면 실제 값으로 바뀐다
+    const est = c.compacted.est;
+    const p = Math.round((est / c.window) * 100);
+    return {
+      pct: p, level: p >= 80 ? 'hi' : p >= 50 ? 'mid' : 'lo', estimated: true, text: L('~{0} / {1} (estimated)', n(est), n(c.window)),
+      tip: L('Conversation compacted: {0} → about {1} (estimated: summary {2} + the part sent with every request, measured at the previous compaction; usually within 5k). The real size comes with the next reply.', n(c.compacted.pre), n(est), n(c.compacted.post)),
+    };
+  }
+  if (c.compacted) {
+    return {
+      pct: 0, level: 'lo', compacted: true, text: L('Compacted · updates at next reply'),
+      tip: L('Conversation compacted: {0} → summary {1}. The new size is recorded with the next reply; it stays above the summary because instructions and tool lists are always sent.', n(c.compacted.pre), n(c.compacted.post)),
+    };
+  }
   const tip = {
     'codex-default': () => L('Conversation size {0} / {1} ({2}%) · Codex auto-compact point (estimated: 90% of the model context window)', n(c.used), n(c.window), pct),
     'codex-setting': () => L('Conversation size {0} / {1} ({2}%) · Codex model_auto_compact_token_limit', n(c.used), n(c.window), pct) + where,
@@ -3080,7 +3096,7 @@ function updateContextItem() {
   const p = contextPayload();
   if (!p.rows.length) { if (contextShown) { contextItem.hide(); contextShown = ''; } return; }
   const top = p.rows[0].ctx;
-  const text = '$(comment-discussion) ' + top.pct + '%';
+  const text = '$(comment-discussion) ' + (top.compacted ? L('Compacted') : (top.estimated ? '~' : '') + top.pct + '%');
   // 막대 글자(█░)는 85번 글꼴에서 길이가 다 같아 보였다(0.43.2 화면) → 배경색 칸으로 그린다.
   // VS Code 마우스 올림은 span style 중 background-color(테마 색 var(--vscode-…))만 남기므로 그 형식만 쓴다.
   const bar = (r) => {
@@ -3094,7 +3110,7 @@ function updateContextItem() {
   let md = '**' + L('Conversation size') + '** — ' + L('open sessions against their auto-compact point') + '\n\n'
     // 막대와 %를 따로 두고 % 칸을 오른쪽 정렬: 한 자리 %·굵은 %가 섞여도 숫자 끝이 맞는다(0.43.4 화면). 글자 칸은 머리줄까지 왼쪽 정렬
     + `| ${L('Session')} | ${nb(L('Full'))} | % | ${nb(L('Used / point'))} |\n|:--|:--|--:|--:|\n`;
-  for (const r of p.rows) md += `| ${mdCell(r.title)}${r.folder ? ' · ' + mdCell(r.folder) : ''} | ${bar(r)} | ${r.ctx.level === 'hi' ? '**' + r.ctx.pct + '%**' : r.ctx.pct + '%'} | ${nb(mdCell(r.ctx.text))} |\n`;
+  for (const r of p.rows) md += `| ${mdCell(r.title)}${r.folder ? ' · ' + mdCell(r.folder) : ''} | ${bar(r)} | ${r.ctx.compacted ? '' : (r.ctx.estimated ? '~' : '') + (r.ctx.level === 'hi' ? '**' + r.ctx.pct + '%**' : r.ctx.pct + '%')} | ${nb(mdCell(r.ctx.text))} |\n`;
   md += '\n' + L('Click to pick one and open it.') + '  \n' + L('Where each point comes from: hover the session row in the Sessions view.');
   const key = text + '\u0000' + md + '\u0000' + p.hi;
   if (key === contextShown) return;
@@ -3110,7 +3126,7 @@ function updateContextItem() {
 async function pickContextSession() {
   const p = contextPayload();
   if (!p.rows.length) return;
-  const pick = await vscode.window.showQuickPick(p.rows.map((r) => ({ label: r.title, description: r.ctx.pct + '% · ' + r.ctx.text + (r.folder ? ' · ' + r.folder : ''), sid: r.sid })), { placeHolder: L('Open a session (fullest first)') });
+  const pick = await vscode.window.showQuickPick(p.rows.map((r) => ({ label: r.title, description: (r.ctx.compacted ? '' : r.ctx.pct + '% · ') + r.ctx.text + (r.folder ? ' · ' + r.folder : ''), sid: r.sid })), { placeHolder: L('Open a session (fullest first)') });
   if (pick) openClaudeSession(pick.sid);
 }
 

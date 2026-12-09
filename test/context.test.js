@@ -124,3 +124,35 @@ test('Codex 자동 압축 지점: config.toml 맨 위 model_auto_compact_token_l
   assert.strictEqual(S.codexCompactWindow(258400).window, 258400, '유효 창을 넘지 않는다');
   fs.rmSync(cfg);
 });
+
+test('Claude: 마지막 응답 뒤에 압축 경계가 있으면 압축 표시를 붙이고, 다음 응답이 오면 뗀다', () => {
+  const boundary = { type: 'system', subtype: 'compact_boundary', isSidechain: false, content: 'Conversation compacted', compactMetadata: { trigger: 'manual', preTokens: 208556, postTokens: 27443 }, timestamp: '2026-12-08T01:18:00.000Z' };
+  const quoted = { type: 'user', message: { role: 'user', content: 'grep "subtype":"compact_boundary" 로 찾아봐' } }; // 대화 글 속 같은 글자는 경계가 아니다
+  const f = write('k.jsonl', [asst({ input_tokens: 8, cache_read_input_tokens: 208548, output_tokens: 0 }), quoted]);
+  assert.strictEqual(S.lastContext(f, 'claude').compacted, undefined, '글 속 글자만으로는 압축 표시 없음');
+  fs.appendFileSync(f, JSON.stringify(boundary) + '\n' + JSON.stringify({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary' } }) + '\n');
+  const v = S.lastContext(f, 'claude');
+  assert.strictEqual(v.used, 208556, '숫자는 압축 전 값 그대로');
+  assert.deepStrictEqual(v.compacted, { pre: 208556, post: 27443, ts: Date.parse('2026-12-08T01:18:00.000Z'), est: null }, '직전 압축이 없으면 어림값 없음');
+  fs.appendFileSync(f, JSON.stringify(asst({ input_tokens: 4, cache_read_input_tokens: 104469, output_tokens: 0 })) + '\n');
+  const w = S.lastContext(f, 'claude');
+  assert.strictEqual(w.used, 104473);
+  assert.strictEqual(w.compacted, undefined, '압축 뒤 응답이 오면 새 크기');
+});
+
+test('Claude: 직전 압축이 있으면 그때 잰 고정 몫으로 압축 직후 크기를 어림한다(첫 압축은 어림하지 않음)', () => {
+  const bd = (pre, post, ts) => ({ type: 'system', subtype: 'compact_boundary', isSidechain: false, compactMetadata: { trigger: 'auto', preTokens: pre, postTokens: post }, timestamp: ts });
+  const f = write('e2.jsonl', [
+    asst({ input_tokens: 1, cache_read_input_tokens: 250000, output_tokens: 0 }),
+    bd(250001, 24000, '2026-12-09T00:10:00.000Z'),
+    asst({ input_tokens: 1, cache_read_input_tokens: 999, output_tokens: 0 }, { isSidechain: true }), // 하위 대화는 첫 응답이 아니다
+    asst({ input_tokens: 1, cache_read_input_tokens: 104999, output_tokens: 0 }), // 첫 응답 105k → 고정 몫 81k
+    asst({ input_tokens: 1, cache_read_input_tokens: 266999, output_tokens: 0 }),
+  ]);
+  assert.strictEqual(S.lastContext(f, 'claude').compacted, undefined);
+  fs.appendFileSync(f, JSON.stringify(bd(267000, 25000, '2026-12-09T00:53:00.000Z')) + '\n');
+  const v = S.lastContext(f, 'claude');
+  assert.deepStrictEqual(v.compacted, { pre: 267000, post: 25000, ts: Date.parse('2026-12-09T00:53:00.000Z'), est: 25000 + 81000 });
+  const g = write('e3.jsonl', [asst({ input_tokens: 1, cache_read_input_tokens: 200000, output_tokens: 0 }), bd(200001, 22000, '2026-12-09T01:00:00.000Z')]);
+  assert.strictEqual(S.lastContext(g, 'claude').compacted.est, null, '첫 압축은 어림값 없음');
+});

@@ -549,8 +549,12 @@ function findLastMessageTs(fd, endPos) {
 const CTX_BACK_STEPS = [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024];
 const CTX_LINE_MAX = 2 * 1024 * 1024;
 const K_USAGE = B('"usage":{');
+// 대화 압축(/compact·자동 압축) 경계 줄. 마지막 응답보다 뒤에 있으면 그 응답의 토큰은 압축 전 크기다
+const K_COMPACT_BOUNDARY = B('"subtype":"compact_boundary"');
 const CX_TOKENS = B('"type":"token_count"');
 const ctxCache = new Map(); // 기록 파일 → { size, mtimeMs, value }
+const compactBaseMemo = new Map(); // 기록 파일 → { ts, base } 압축 하나에 한 번만 뒤로 읽는다(압축 뒤 첫 답 전까지 파일이 계속 바뀌어도 다시 읽지 않게)
+const BASE_BACK_STEPS = [4 * 1024 * 1024, 32 * 1024 * 1024]; // 압축 사이 기록은 중앙값 3.1MB, 최대 24MB(95번 최근 7일 217번)
 
 function claudeCtxOf(o) {
   if (!o || o.type !== 'assistant' || o.isSidechain) return null;
@@ -587,9 +591,79 @@ function findContextIn(buf, codex, truncatedHead) {
       let o = null;
       try { o = JSON.parse(buf.toString('utf8', s, e)); } catch { o = null; }
       const v = codex ? codexCtxOf(o) : claudeCtxOf(o);
-      if (v) return v;
+      if (v) return codex ? v : withCompaction(buf, e, v);
     }
     end = s;
+  }
+  return null;
+}
+
+// 마지막 응답(끝 위치 after) 뒤에 압축 경계 줄이 있으면 표시를 붙인다. 압축 직후에는 다음 응답이 와야
+// 새 크기가 기록되므로, 그 사이 화면이 압축 전 숫자를 그대로 보여 "안 줄었다"로 보이던 것을 막는다(2026-12-09).
+// 대화 글 속에 같은 글자가 들어 있어도 따옴표가 이스케이프되어 맞지 않지만, 혹시 몰라 줄을 읽어 확인한다
+function withCompaction(buf, after, v) {
+  let end = buf.length;
+  while (end > after) {
+    const k = buf.lastIndexOf(K_COMPACT_BOUNDARY, end - 1);
+    if (k < after) return v;
+    const s = buf.lastIndexOf(10, k - 1) + 1;
+    let e = buf.indexOf(10, k);
+    if (e < 0) e = buf.length;
+    let o = null;
+    if (e - s <= CTX_LINE_MAX) { try { o = JSON.parse(buf.toString('utf8', s, e)); } catch { o = null; } }
+    if (o && o.type === 'system' && o.subtype === 'compact_boundary' && !o.isSidechain) {
+      const m = o.compactMetadata || {};
+      const num = (x) => (typeof x === 'number' && x > 0 ? x : 0);
+      return { ...v, compacted: { pre: num(m.preTokens) || v.used, post: num(m.postTokens), ts: Date.parse(o.timestamp) || 0, at: s } };
+    }
+    end = s;
+  }
+  return v;
+}
+
+// 압축 직후 크기 어림값에 쓸 고정 몫(지시문·도구 목록·메모리처럼 요청마다 함께 가는 몫).
+// 직전 압축 뒤 첫 응답 크기 − 그 압축의 요약 크기로 잰다. 직전 압축이 없으면(세션의 첫 압축) null.
+// 95번 최근 3주 308번 대조: 이 값으로 낸 어림과 실제 첫 응답의 차이는 중앙값 2.4k, 95%가 7.8k 안, 최대 15.7k.
+// 세션 첫 응답으로 대신하면 첫 질문·답만큼 늘 크게 나와(19번, 평균 +11.6k) 쓰지 않는다
+function previousCompactionBase(fd, endPos) {
+  for (const back of BASE_BACK_STEPS) {
+    const from = Math.max(0, endPos - back);
+    const buf = Buffer.allocUnsafe(endPos - from);
+    const n = fs.readSync(fd, buf, 0, buf.length, from);
+    extraRead += n;
+    const b = buf.subarray(0, n);
+    let end = b.length;
+    while (end > 0) {
+      const k = b.lastIndexOf(K_COMPACT_BOUNDARY, end - 1);
+      if (k < 0) break;
+      const s = k > 0 ? b.lastIndexOf(10, k - 1) + 1 : 0;
+      if (s === 0 && from > 0) break; // 잘린 첫 줄: 더 넓게 다시 읽는다
+      let e = b.indexOf(10, k);
+      if (e < 0) e = b.length;
+      let o = null;
+      if (e - s <= CTX_LINE_MAX) { try { o = JSON.parse(b.toString('utf8', s, e)); } catch { o = null; } }
+      if (!(o && o.type === 'system' && o.subtype === 'compact_boundary' && !o.isSidechain)) { end = s; continue; }
+      const post = o.compactMetadata && o.compactMetadata.postTokens;
+      if (!(typeof post === 'number' && post > 0)) return null;
+      // 그 경계 뒤 첫 응답(하위 대화 제외)
+      let pos = e;
+      while (pos < b.length) {
+        const j = b.indexOf(K_USAGE, pos);
+        if (j < 0) return null;
+        const ls = b.lastIndexOf(10, j - 1) + 1;
+        let le = b.indexOf(10, j);
+        if (le < 0) le = b.length;
+        if (le - ls <= CTX_LINE_MAX && b.subarray(ls, Math.min(le, ls + 48)).indexOf(K_APIREQ) < 0) {
+          let a = null;
+          try { a = JSON.parse(b.toString('utf8', ls, le)); } catch { a = null; }
+          const v = claudeCtxOf(a);
+          if (v) return v.used > post ? v.used - post : null;
+        }
+        pos = le + 1;
+      }
+      return null;
+    }
+    if (from === 0) return null;
   }
   return null;
 }
@@ -609,6 +683,14 @@ function lastContext(file, agent) {
       const n = fs.readSync(fd, buf, 0, buf.length, from);
       extraRead += n;
       value = findContextIn(buf.subarray(0, n), agent === 'codex', from > 0);
+      if (value && value.compacted) {
+        const cpt = value.compacted;
+        const memo = compactBaseMemo.get(file);
+        let base;
+        if (memo && memo.ts === cpt.ts) base = memo.base;
+        else { base = previousCompactionBase(fd, from + cpt.at); compactBaseMemo.set(file, { ts: cpt.ts, base }); }
+        value = { ...value, compacted: { pre: cpt.pre, post: cpt.post, ts: cpt.ts, est: base && cpt.post ? cpt.post + base : null } };
+      }
       if (value || from === 0) break;
     }
   } catch { value = null; } finally { fs.closeSync(fd); }
@@ -753,7 +835,7 @@ function sessionContext(main, cwd) {
     return { used: v.used, window: w.window, source: w.source, file: w.file || null, assumed: false, codex: true };
   }
   const w = claudeCompactWindow(cwd, v.model, v.used);
-  return { used: v.used, window: w.window, source: w.source, file: w.file || null, assumed: w.assumed, model: v.model || '' };
+  return { used: v.used, window: w.window, source: w.source, file: w.file || null, assumed: w.assumed, model: v.model || '', compacted: v.compacted || null };
 }
 
 // 읽은 구간에 제목이 없을 때만: 뒤에서 앞으로 가며 마지막 제목 기록을 찾는다

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.46.0
+
+- **The conversation size no longer looks unchanged after `/compact`.** The size is read from the last reply, so between a compaction and the next reply the old, pre-compaction number stayed on screen, and after a manual `/compact` it could stay there for as long as you did not send anything. Watchtower now notices the compaction note Claude Code writes into the log and, until the next reply brings the real size, shows an estimate such as *~105k / 300k (estimated)*: the summary size plus the part that is sent with every request (instructions, tool list, memory files), measured at the session's previous compaction. Checked against 308 compactions on the author's machine, the estimate was within 2.4k half the time, within 7.8k in 95% of cases and never more than 16k off. A session's first compaction has nothing to measure from, so it shows *Compacted · updates at next reply* instead (with the before and summary sizes on hover); such a session sorts last and does not turn the status bar yellow.
+
 ## 0.45.0
 
 - **The name carries over after `/clear`, also outside groups.** The new conversation is listed under the old one's name until you rename it: the name you gave the old one, or else the name it had taken over, or else its AI title (a title made from the first prompt is not carried). Before, only sessions in a group kept a name, and only a name you had set. The name is decided once per `/clear`; renaming the old conversation later does not change the new one. Watchtower only shows the name; Claude Code's own list keeps its own title until you rename the session.
