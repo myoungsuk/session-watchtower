@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.3
+
+- **No lead chip on every task.** In an orchestrated group almost every task belongs to the lead, so the board put the same lead name chip on nearly every row. The board now leaves out the chip when the owner is the group's lead and keeps chips for everyone else (you, workers, unassigned), so the tasks that need someone else stand out.
+
 ## 0.52.2
 
 - **Leader guide: rules that keep workers short.** A check of one real run showed workers reused for several tasks grew to 250k-270k tokens, about as long as one big session, so orchestration saved little reading. `wt-orch help` now says: one task per worker, then close it and hand the handoff file to a new one; never wait in the lead's own conversation with sleep or polling loops (use background runs or the worker's idle notice); and the first message tells a worker to grep first and read only the lines around the hits.

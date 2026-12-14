@@ -2812,7 +2812,9 @@ function boardHtml(webview) {
     for (const r of p.members) colorBy.set(String(r.title || '').toLowerCase(), r.color);
     const fltTitle = flt ? String((p.members.find((r) => r.sid === flt) || {}).title || '').toLowerCase() : '';
     const whoOk = (who) => !flt || String(who || '').toLowerCase() === fltTitle;
-    const whoChip = (who) => { if (!who) return ''; const c = colorBy.get(String(who).toLowerCase()); return '<span class="who' + (c >= 0 ? ' c' + c : '') + '">' + esc(who) + '</span>'; };
+    // 대장 이름 칩은 그리지 않는다: 오케스트레이션에서는 거의 모든 일이 대장 몫이라 같은 칩만 줄줄이 붙는다. 사용자·일꾼 칩만 남긴다
+    const leadKey = p.lead ? String(p.lead.title || '').toLowerCase() : '';
+    const whoChip = (who) => { if (!who || (leadKey && String(who).toLowerCase() === leadKey)) return ''; const c = colorBy.get(String(who).toLowerCase()); return '<span class="who' + (c >= 0 ? ' c' + c : '') + '">' + esc(who) + '</span>'; };
     const stl = { doing: S.tdoing, done: S.tdone, failed: S.tfailed, blocked: S.tblocked, wait: S.twait, todo: S.ttodo };
     const mk = (st) => '<span class="mk ' + esc(st) + '"' + (stl[st] ? ' title="' + esc(stl[st]) + '"' : '') + '></span>';
     // 머리: 이름, 상태 알약, 단추, 맡긴 일 숫자, 거르기·찾기
