@@ -558,6 +558,7 @@ async function renameSession(arg) {
   const s = raw.find((x) => x.sid === sid);
   if (!s) return false;
   const isCodex = s.agent === 'codex' || sid.startsWith('codex:');
+  if (!isCodex && await renameInClaudeTab(s)) return true;
   const input = await vscode.window.showInputBox({
     prompt: L('New name for this session'),
     value: String(s.title || '').replace(/\s+/g, ' '),
@@ -585,6 +586,40 @@ async function renameSession(arg) {
   }
   s.title = title; // 다음 읽기 전에도 바로 보이게
   rebuild();
+  requestScan(true);
+  return true;
+}
+
+// 이 창에 그 대화 탭이 열려 있으면 Claude Code 자기 이름 바꾸기(탭 메뉴 "Rename Session Tab")에 맡긴다.
+// 기록에 한 줄만 덧붙이면 열린 탭 이름은 그대로 남는다(Claude Code는 탭 이름을 메모리에 들고 있다, 2.1.346 확인).
+// 이 명령은 앞에 보이는 탭만 바꾸므로, 그 대화를 앞으로 가져온 뒤 앞 탭이 정말 그 대화인지 확인하고 부른다. 아니면 기록에 덧붙이는 길로 간다.
+const CLAUDE_RENAME_TAB = 'claude-vscode.renameSessionTab';
+function activeClaudeTab() {
+  const tg = vscode.window.tabGroups;
+  if (!tg) return null;
+  const g = tg.activeTabGroup || (tg.all || []).find((x) => x.isActive);
+  const t = g && (g.activeTab || (g.tabs || []).find((x) => x.isActive));
+  return t && t.input && typeof t.input.viewType === 'string' && CLAUDE_PANEL_RE.test(t.input.viewType) ? t : null;
+}
+async function renameInClaudeTab(s) {
+  if (!s.alive || !inWorkspace(s) || !s.title) return false;
+  // 같은 이름의 대화가 이 창에 둘 이상이면 탭이 어느 대화인지 모른다
+  if (raw.filter((x) => x.agent !== 'codex' && x.alive && inWorkspace(x) && oneLine(x.title) === oneLine(s.title)).length !== 1) return false;
+  const tabs = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).flatMap((g) => g.tabs || []);
+  if (!tabs.some((t) => t && t.input && typeof t.input.viewType === 'string' && CLAUDE_PANEL_RE.test(t.input.viewType) && tabLabelMatches(s.title, t.label))) return false;
+  let cmds = [];
+  try { cmds = await vscode.commands.getCommands(true); } catch { return false; }
+  if (!cmds.includes(CLAUDE_RENAME_TAB)) return false;
+  await openClaudeSession(s.sid);
+  // 탭이 앞으로 오기까지 잠깐 걸린다(최대 1초)
+  for (let i = 0; i < 10; i++) {
+    const a = activeClaudeTab();
+    if (a && tabLabelMatches(s.title, a.label)) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const t = activeClaudeTab();
+  if (!t || !tabLabelMatches(s.title, t.label)) return false;
+  try { await vscode.commands.executeCommand(CLAUDE_RENAME_TAB); } catch { return false; }
   requestScan(true);
   return true;
 }

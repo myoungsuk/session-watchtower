@@ -110,7 +110,9 @@ function install({ extDir, language = 'en', workspace, config = {}, workspaceSch
     },
     commands: {
       registerCommand: (id, f) => { commands.set(id, f); return disposable(); },
-      executeCommand: async (id, ...a) => { calls.push([id, ...a]); },
+      executeCommand: async (id, ...a) => { calls.push([id, ...a]); if (state.onCommand) state.onCommand(id, ...a); },
+      // 다른 확장(Claude Code 등)이 등록한 명령 목록: 시험이 state.commandList로 정한다
+      getCommands: async () => [...commands.keys(), ...(state.commandList || [])],
     },
   };
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.47.1
+
+- **Renaming a session that is open in a tab now renames the tab too.** Watchtower used to add the new name to the conversation log only. Claude Code keeps the name of an open conversation in memory, so its tab kept the old name. When the conversation is running and its tab is open in this window, the pencil button now brings that tab to the front and opens Claude Code's own *Rename Session Tab* box, so Claude Code changes the tab and the log itself (checked with Claude Code 2.1.346). If another tab ends up in front, two running conversations share the name, or Claude Code has no such command, Watchtower falls back to adding the name to the log as before.
+
 ## 0.47.0
 
 - **Start a Claude Code session with a model you pick.** A small arrow next to **New session** (also *New Claude Code session with a model you pick* in the Command Palette and the view's `…` menu) asks for a model (Opus, Sonnet, Haiku, Fable or any model ID) and a name, then starts the conversation with that model and opens it. Your default model is not changed: Claude Code's panel starts every new conversation with the default, and `/model` in the panel changes the default too. Watchtower runs `claude -p --model <model> --session-id <new id>` once in the window's folder with a one-line first message and no tools or MCP servers, so the model is stored with the conversation, and the panel keeps that model when it opens it (checked with Claude Code 2.1.346). The first reply counts toward your usage. Because Claude Code hides `claude -p` conversations from its list and opens an empty new conversation when asked for one by ID, Watchtower changes that one new log's `"entrypoint":"sdk-cli"` lines to `"cli"` first; no other log is touched. The effort level is the one saved for that model.
