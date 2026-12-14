@@ -2700,8 +2700,9 @@ function boardHtml(webview) {
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
   .mk.done::after { content: "✓"; }
   /* "기다림" 표시는 위쪽 결정 대기 줄의 .wait(칸 나누기·위아래 여백)를 같이 받아 "!"가 고리 왼쪽 아래로 밀려 고리가 깨져 보였다. 그 값을 되돌린다 */
-  .mk.wait, .mk.blocked { border: 2px solid var(--run); color: var(--run); padding: 0; grid-template-columns: none; gap: 0; }
-  .mk.wait::after, .mk.blocked::after { content: "!"; }
+  .mk.wait, .mk.blocked { background: var(--run); padding: 0; grid-template-columns: none; gap: 0; }
+  /* 작은 고리 안의 "!" 글자는 13px 표시에서 뭉개져 보여서, 끝 표시(✓)처럼 채운 원에 막대와 점을 그린다 */
+  .mk.wait::after, .mk.blocked::after { content: ""; width: 2px; height: 62%; background: var(--vscode-editor-background); -webkit-mask: linear-gradient(#000 0 0) top / 100% 62% no-repeat, linear-gradient(#000 0 0) bottom / 100% 22% no-repeat; mask: linear-gradient(#000 0 0) top / 100% 62% no-repeat, linear-gradient(#000 0 0) bottom / 100% 22% no-repeat; }
   .mk.failed { border: 2px solid var(--bad); color: var(--bad); }
   .mk.failed::after { content: "×"; }
   .mk.todo { border: 1.5px solid var(--vscode-descriptionForeground); }
