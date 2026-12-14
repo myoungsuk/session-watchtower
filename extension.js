@@ -2986,6 +2986,8 @@ function sessionsPayload() {
     newSessionTip: cfg().newSessionTool === 'codex' ? L('New Codex chat (to switch to Claude Code: … menu at the top of this view)') : L('New Claude Code session (to switch to Codex: … menu at the top of this view)'),
     // "열린 세션" = 지금 프로세스가 떠 있는 세션(작업 중·기다림·쉼). 작업 중인 것만 세는 숫자가 아니다
     // 숫자는 화면 쪽에서 채운다 → 자리표시자를 그대로 넘겨 번역 함수가 건드리지 않게 한다
+    orch: L('Orchestration'), orchOnWord: L('On'), orchOffWord: L('Off'),
+    orchTip: L('Orchestration in this window: a leader session opens worker sessions by itself (up to {0} at a time). Click to turn it on or off for this window only.', orchCfg().maxWorkers),
     activeTip: L('Show only sessions that are open right now (working, waiting or idle). The number counts this folder: {0}. Other folders: {1}.', '{0}', '{1}'),
     search: L('Search sessions'), searchHint: L('Name, role or folder · Enter: inside conversations'), searchDeep: L('Search conversations and answers for “{0}” (Enter)', '{0}'), noMatch: L('No matching sessions'), legend: L('What the colors mean'),
     archive: L('Archive'), unarchive: L('Restore from archive'), archivedTitle: L('Archived'), archiveRule: L('Choose when sessions move to Archived'),
@@ -3007,8 +3009,8 @@ function sessionsPayload() {
     // 변경 규모는 변경 파일 창의 "보는 기간" 안에서, 고칠 때마다 더한 합계(같은 줄을 여러 번 고치면 여러 번 셈)
     diffTip: L('Last {0}: {1} lines added, {2} removed (each edit counted)', spanLong(cfg().lookbackHours), '{1}', '{2}'),
   };
-  if (!loaded) return { message: lastError ? L('Read error') : L('Reading sessions…'), detail: lastError || '', strings, phone: phoneTip() };
-  if (!sessionsModel.length && !archivedModel.length) return { message: L('No sessions in the last {0}', spanShort(cfg().lookbackHours)), strings, phone: phoneTip() };
+  if (!loaded) return { message: lastError ? L('Read error') : L('Reading sessions…'), detail: lastError || '', strings, phone: phoneTip(), orchOn: orchCfg().enabled };
+  if (!sessionsModel.length && !archivedModel.length) return { message: L('No sessions in the last {0}', spanShort(cfg().lookbackHours)), strings, phone: phoneTip(), orchOn: orchCfg().enabled };
   const { mine, groups } = splitByFolder(sessionsModel);
   const tabs = openTabSids(sessionsModel.concat(archivedModel));
   tabKey = claudeTabLabels().sort().join('\n');
@@ -3047,6 +3049,7 @@ function sessionsPayload() {
     // 단추의 숫자는 이 폴더에서 열려 있는 세션 수(머리말의 작업·멈춤·쉼 합과 같다). 다른 폴더는 설명에만 적는다
     phone: phoneTip(),
     openHere: mine.filter((s) => s.alive).length,
+    orchOn: orchCfg().enabled, // 맨 위 오케스트레이션 스위치(이 창)
     openElsewhere: groups.reduce((n, [, items]) => n + items.filter((s) => s.alive).length, 0),
     mine: mine.filter(free).map(rowOf),
     noneHere: mine.filter(free).length || teams.length ? '' : L('No sessions in this folder'),
@@ -3086,6 +3089,7 @@ class SessionsWebview {
       else if (m.type === 'reveal' && typeof m.sid === 'string') revealSession(m.sid);
       else if (m.type === 'new') newSession();
       else if (m.type === 'newModel') newClaudeSessionWithModel();
+      else if (m.type === 'orch') setOrchHere(!orchCfg().enabled);
       else if (m.type === 'overlap' && typeof m.sid === 'string') showOverlaps(m.sid);
       else if (m.type === 'review' && typeof m.sid === 'string') openSessionChanges(m.sid);
       else if (m.type === 'archive' && typeof m.sid === 'string') setArchived(m.sid, true);
@@ -3268,6 +3272,14 @@ function sessionsHtml(webview) {
   .bar .btn.newModel { padding: 0 3px; margin-left: -4px; }
   .btn.on { background: var(--vscode-inputOption-activeBackground, rgba(0, 120, 212, 0.3)); color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground)); }
   .btn svg { flex-shrink: 0; }
+  /* 오케스트레이션 스위치: 켜짐은 초록 바탕에 손잡이 오른쪽 + "켜짐", 꺼짐은 회색에 왼쪽 + 흐린 "꺼짐"(아이콘 모양만으로는 티가 안 났다) */
+  .btn.orch { gap: 6px; }
+  .sw { position: relative; flex-shrink: 0; box-sizing: border-box; width: 26px; height: 14px; border-radius: 7px; border: 1.5px solid var(--vscode-descriptionForeground, #8b8b8b); transition: background .15s, border-color .15s; }
+  .sw::after { content: ''; position: absolute; top: 1.5px; left: 1.5px; width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-descriptionForeground, #8b8b8b); transition: left .15s; }
+  .btn.orch[aria-pressed="true"] .sw { background: var(--vscode-charts-green, #3fb950); border-color: var(--vscode-charts-green, #3fb950); }
+  .btn.orch[aria-pressed="true"] .sw::after { left: 13.5px; background: #fff; }
+  .btn.orch[aria-pressed="true"] #lblOrch b { color: var(--vscode-charts-green, #3fb950); }
+  .btn.orch[aria-pressed="false"] #lblOrch { color: var(--vscode-descriptionForeground); }
   .spacer { flex: 1; }
   .search { display: none; padding: 0 10px 6px; }
   .search.show { display: block; }
@@ -3277,12 +3289,13 @@ function sessionsHtml(webview) {
   .deep:hover, .deep:focus { background: var(--vscode-list-hoverBackground); outline: none; }
   .deep[hidden] { display: none; } /* display: block이 hidden 속성을 이기므로 따로 숨긴다(칸을 비워도 옛 글자로 남던 문제) */
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; border-top-color: var(--vscode-charts-green); } }
+  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } .dot.busy { animation: none; border-top-color: var(--vscode-charts-green); } }
 </style></head>
 <body>
 <div class="bar" id="topBar">
   <button class="btn new" id="btnNew"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span id="lblNew"></span></button>
   <button class="btn newModel" id="btnNewModel"><svg width="10" height="14" viewBox="0 0 10 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2 6.5 3 3 3-3"/></svg></button>
+  <button class="btn orch" id="btnOrch" aria-pressed="false"><span class="sw"></span><span id="lblOrch"></span></button>
   <span class="spacer"></span>
   <button class="btn" id="btnActive" aria-pressed="false"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M9.5 1 3 9h4.2L6.5 15 13 7H8.8z"/></svg><span id="lblActive"></span></button>
   <button class="btn" id="btnSearch"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></button>
@@ -3319,6 +3332,8 @@ function sessionsHtml(webview) {
   btnNew.addEventListener('click', () => vscode.postMessage({ type: 'new' }));
   const btnNewModel = document.getElementById('btnNewModel');
   btnNewModel.addEventListener('click', () => vscode.postMessage({ type: 'newModel' }));
+  const btnOrch = document.getElementById('btnOrch');
+  btnOrch.addEventListener('click', () => vscode.postMessage({ type: 'orch' }));
   btnActive.addEventListener('click', () => { saved.active = !saved.active; save(); if (last) render(last); });
   btnSearch.addEventListener('click', () => {
     saved.searchOpen = !box.classList.contains('show');
@@ -3433,6 +3448,9 @@ function sessionsHtml(webview) {
     btnSearch.setAttribute('aria-label', strings.search || '');
     q.placeholder = strings.searchHint || strings.search || '';
     showDeep();
+    btnOrch.setAttribute('aria-pressed', String(!!p.orchOn));
+    document.getElementById('lblOrch').innerHTML = esc(strings.orch || '') + ' <b>' + esc(p.orchOn ? strings.orchOnWord : strings.orchOffWord) + '</b>';
+    btnOrch.title = strings.orchTip || '';
     if (p.message) { document.getElementById('lblActive').textContent = strings.active || ''; root.innerHTML = '<div class="msg" title="' + esc(p.detail) + '">' + esc(p.message) + '</div>'; return; }
     document.getElementById('lblActive').textContent = (strings.active || '') + ' · ' + (p.openHere || 0);
     btnActive.title = String(strings.activeTip || '').replace('{0}', p.openHere || 0).replace('{1}', p.openElsewhere || 0);
@@ -3880,11 +3898,12 @@ function startOrchestration() {
   orchTimer = setInterval(() => { takeOrchRequests(); }, ORCH_POLL_MS);
 }
 
-// 세션 창 맨 위 단추: 이 창(작업 폴더)만 켜고 끈다. settings.json은 쓰지 않는다(저장하면 창이 다시 시작될 수 있고 저장소에 .vscode가 생긴다)
+// 세션 창 맨 위 오케스트레이션 스위치: 이 창(작업 폴더)만 켜고 끈다. settings.json은 쓰지 않는다(저장하면 창이 다시 시작될 수 있고 저장소에 .vscode가 생긴다)
 async function setOrchHere(on) {
   await ctx.workspaceState.update(CTX_ORCH, on);
   startOrchestration();
-  vscode.window.setStatusBarMessage(on ? L('Leader orchestration is on in this window.') : L('Leader orchestration is off in this window.'), 4000);
+  vscode.window.setStatusBarMessage(on ? L('Orchestration is on in this window.') : L('Orchestration is off in this window.'), 4000);
+  rebuildSessions(); // 맨 위 스위치를 바로 바꿔 그린다
 }
 
 // 사용 한도가 설정값 이상이면 그 이유(새 일꾼을 열지 않는다). 모델별 한도는 그 모델 이름이 들어간 것만 본다
@@ -3977,7 +3996,7 @@ async function takeOrchRequests() {
       if (!leaderLive || !leaderLive.cwd || !inWorkspace({ cwd: leaderLive.cwd })) continue;
       if (!orch.claimRequest(it)) continue;
       try {
-        if (!on && it.req.op === 'open') orch.respond(it.id, HOME, { ok: false, error: L('Leader orchestration is off in this VS Code window. The user can turn it on with the button at the top of the Sessions view.') });
+        if (!on && it.req.op === 'open') orch.respond(it.id, HOME, { ok: false, error: L('Orchestration is off in this VS Code window. The user can turn it on with the Orchestration switch at the top of the Sessions view.') });
         else if (it.req.op === 'open') await orchOpen(it.id, it.req, leaderLive);
         else await orchClose(it.id, it.req);
       } catch (e) {

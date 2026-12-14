@@ -187,11 +187,14 @@ test('대장 폴더가 이 창에 없거나 대장이 꺼져 있으면 요청을
 test('꺼진 창은 일꾼 열기 요청을 바로 거절하고(4분 기다리지 않음), 세션 창 맨 위 단추로 이 창만 켜고 끈다', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.strictEqual(pkg.contributes.configuration.properties['claudeSessionChanges.orchestration.enabled'].default, false, '마켓 기본값은 꺼짐');
-  const menus = pkg.contributes.menus['view/title'].filter((m) => /orchO(n|ff)$/.test(m.command));
-  assert.deepStrictEqual(menus.map((m) => [m.command, m.when, m.group]), [
-    ['claudeSessionChanges.orchOn', 'view == claudeSessionChanges.sessions && !claudeSessionChanges.orchOn', 'navigation@0'],
-    ['claudeSessionChanges.orchOff', 'view == claudeSessionChanges.sessions && claudeSessionChanges.orchOn', 'navigation@0'],
-  ], '세션 창 맨 위에 상태에 맞는 단추 하나만 보인다');
+  assert.ok(!pkg.contributes.menus['view/title'].some((m) => /orchO(n|ff)$/.test(m.command)), '제목줄 아이콘은 두지 않는다(켜짐·꺼짐이 티가 안 났다)');
+  const web = stub.openWebview('claudeSessionChanges.sessions');
+  web.send({ type: 'ready' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.match(web.view.webview.html, /id="btnOrch"/, '세션 창 맨 위에 오케스트레이션 스위치가 있다');
+  const strs = () => web.lastPayload().strings;
+  assert.strictEqual(strs().orch, '오케스트레이션');
+  assert.strictEqual(web.lastPayload().orchOn, true, '설정이 켜져 있으면 스위치는 켜짐');
 
   // 설정이 꺼져 있으면(단추를 누른 적 없음) 이 창 폴더 대장의 열기 요청에 꺼져 있다고 답한다
   stub.state.config['orchestration.enabled'] = false;
@@ -200,9 +203,12 @@ test('꺼진 창은 일꾼 열기 요청을 바로 거절하고(4분 기다리�
   assert.match(r1.err, /꺼져 있습니다/);
   assert.ok(!orch.readLedger(LEADER, home).workers.some((w) => w.title === '꺼진창'), '장부에 적지 않는다');
 
-  // 단추로 이 창만 켠다: 설정은 그대로(settings.json을 쓰지 않음), 맨 위 단추 상태(context)가 바뀐다
+  // 스위치를 누르면 이 창만 켠다: 설정은 그대로(settings.json을 쓰지 않음), 스위치가 켜짐으로 다시 그려진다
   stub.calls.length = 0;
-  await stub.commands.get('claudeSessionChanges.orchOn')();
+  const before = web.posted.length;
+  web.send({ type: 'orch' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(web.posted.length > before && web.lastPayload().orchOn === true, '눌러서 켜면 스위치가 켜짐으로 바뀐다');
   assert.strictEqual(stub.state.config['orchestration.enabled'], false, '설정은 바꾸지 않는다');
   assert.strictEqual(stub.context.workspaceState.get('claudeSessionChanges.orchOn'), true);
   assert.ok(stub.calls.some((c) => c[0] === 'setContext' && c[1] === 'claudeSessionChanges.orchOn' && c[2] === true));

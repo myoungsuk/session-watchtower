@@ -2,7 +2,7 @@
   "name": "session-watchtower",
   "displayName": "Session Watchtower for Claude Code",
   "description": "%description%",
-  "version": "0.48.1",
+  "version": "0.48.2",
   "scripts": {
     "test": "node --test --test-timeout=180000 test/*.test.js",
     "shot": "bash tools/screenshot/run.sh"
@@ -350,16 +350,6 @@
           "command": "claudeSessionChanges.openSettings",
           "when": "view == claudeSessionChanges.tree",
           "group": "z_settings"
-        },
-        {
-          "command": "claudeSessionChanges.orchOn",
-          "when": "view == claudeSessionChanges.sessions && !claudeSessionChanges.orchOn",
-          "group": "navigation@0"
-        },
-        {
-          "command": "claudeSessionChanges.orchOff",
-          "when": "view == claudeSessionChanges.sessions && claudeSessionChanges.orchOn",
-          "group": "navigation@0"
         },
         {
           "command": "claudeSessionChanges.refresh",

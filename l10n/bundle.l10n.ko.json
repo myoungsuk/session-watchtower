@@ -506,7 +506,9 @@
   "no session log was written": "대화 기록이 생기지 않았습니다",
   "Could not start the session: {0}": "세션을 만들지 못했습니다: {0}",
   "The plan usage is at {0}% (limit for new workers: {1}%).": "요금제 사용량이 {0}%입니다(새 일꾼을 여는 한도: {1}%).",
-  "Leader orchestration is on in this window.": "이 창에서 대장이 일꾼 세션을 열 수 있습니다.",
-  "Leader orchestration is off in this window.": "이 창에서 대장이 일꾼 세션을 열지 않습니다.",
-  "Leader orchestration is off in this VS Code window. The user can turn it on with the button at the top of the Sessions view.": "이 VS Code 창에서는 대장 일꾼 열기가 꺼져 있습니다. 사용자가 세션 창 맨 위 단추로 켤 수 있습니다."
+  "Orchestration": "오케스트레이션",
+  "Orchestration in this window: a leader session opens worker sessions by itself (up to {0} at a time). Click to turn it on or off for this window only.": "이 창의 오케스트레이션: 대장 세션이 일꾼 세션을 스스로 엽니다(동시에 {0}개까지). 누르면 이 창만 켜거나 끕니다.",
+  "Orchestration is on in this window.": "이 창의 오케스트레이션을 켰습니다. 대장이 일꾼 세션을 열 수 있습니다.",
+  "Orchestration is off in this window.": "이 창의 오케스트레이션을 껐습니다. 대장이 일꾼 세션을 열지 않습니다.",
+  "Orchestration is off in this VS Code window. The user can turn it on with the Orchestration switch at the top of the Sessions view.": "이 VS Code 창에서는 오케스트레이션이 꺼져 있습니다. 사용자가 세션 창 맨 위 \"오케스트레이션\" 스위치로 켤 수 있습니다."
 }
