@@ -172,7 +172,7 @@ Click a heading (Sessions, Task list, Workers and tasks, Instructions and result
 
 Link the board file under *Shared memo* to see it on the group board. The extension itself never calls an AI.
 
-**Role note.** Each row of the board has a *Role note* button. It copies a note to paste into that session, so the session knows its place in the team even in a brand-new project without any team rules yet:
+**Role note.** Each session card on the board has a *Role note* button (not the lead's, and not a worker the lead opened with `wt-orch`, which gets its role in the lead's first message). It copies a note to paste into that session, so the session knows its place in the team even in a brand-new project without any team rules yet:
 
 - the group and the session's role, with a line about the job for common roles (watch, develop, deploy, docs, test, review),
 - the other sessions of the group and their roles,

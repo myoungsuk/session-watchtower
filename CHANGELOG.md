@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.51.2
+
+- **No *Role note* button on worker cards.** A worker the lead opened with `wt-orch` (and has not closed) gets its role in the lead's first message, so the board no longer offers a role note for it. Sessions you put in the group yourself keep the button.
+
 ## 0.51.1
 
 - **A renamed worker shows its current name.** When you rename a worker session, the board's worker chips and task labels and `wt-orch list` show the new name (`wt-orch list` adds the name it was opened with), and `wt-orch role|assign|close` also find the worker by its new name. The lead's task list file keeps the name the worker was opened with.

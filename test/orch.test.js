@@ -337,6 +337,9 @@ test('일꾼 세션 이름을 바꾸면 보드와 wt-orch list가 지금 이름�
   }
   assert.ok(p.ledger.workers.some((x) => x.sid === w.sid && x.name === '새 검토'), '보드 일꾼 칩은 지금 이름');
   assert.ok(p.ledger.tasks.some((t) => t.title === '이름 바꾸기 확인' && t.who === '새 검토'), '맡긴 일 이름표도 지금 이름');
+  // 열린 일꾼 카드에는 "역할 안내" 단추를 두지 않는다(대장이 첫 지시로 알려 준다). 사람이 넣은 구성원은 그대로
+  assert.strictEqual(p.members.find((m) => m.sid === w.sid).worker, true, '열린 일꾼');
+  assert.strictEqual(p.members.find((m) => m.sid === MEMBER).worker, false, '사람이 넣은 구성원');
 });
 
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {

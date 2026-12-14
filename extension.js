@@ -2094,7 +2094,9 @@ async function boardPayload(id) {
   const setup = { members: members.length, roles: members.filter((r) => r.role || eff.get(r.sid).lead).length, memo: !!g.memo };
   // 세션마다 고유 색(그룹에 넣은 순서대로 8색을 돌려 쓴다): 세션 표와 지시와 결과에서 같은 세션을 한눈에 찾게
   const colorOf = new Map(sids.map((sid, i) => [sid, i % 8]));
-  for (const r of members) { const e = eff.get(r.sid); r.color = colorOf.get(r.sid); r.lead = !!e.lead; r.role = e.extra; r.roleFromBoard = e.extraSource === 'board'; }
+  // 대장이 wt-orch로 연 일꾼(아직 닫지 않은 것): 대장이 첫 지시로 역할을 알려 주므로 카드에 "역할 안내" 단추를 두지 않는다
+  const workerSids = new Set(orch.listLedgers(HOME).flatMap((d) => d.workers.filter((w) => !w.closedAt && !w.pending).map((w) => w.sid)));
+  for (const r of members) { const e = eff.get(r.sid); r.color = colorOf.get(r.sid); r.lead = !!e.lead; r.role = e.extra; r.roleFromBoard = e.extraSource === 'board'; r.worker = workerSids.has(r.sid); }
   members.sort((a, b) => Number(b.lead) - Number(a.lead)); // 대장을 맨 위에
   const leadRow = members.find((r) => r.lead) || null;
   const warnings = roleWarnings(g, eff);
@@ -2880,7 +2882,7 @@ function boardHtml(webview) {
           + '<div class="l"><span class="st ' + esc(r.state) + '"><span class="dot ' + esc(r.state) + '"></span>' + esc(r.stateLabel) + '</span><span class="now" title="' + esc(r.now || r.last || '') + '">' + (r.now ? '· ' + esc(r.now) : esc(r.last ? '· ' + r.last : '')) + '</span>'
           + '<span class="rt">' + esc([r.model, r.ctx].filter(Boolean).join(' · ')) + '</span></div>'
           + '<div class="l"><span class="nums">' + nums + (r.folder ? ' · ' + esc(r.folder) : '') + '</span><span class="acts">'
-          + (r.missing || r.lead ? '' : '<button class="link" data-act="brief" data-sid="' + esc(r.sid) + '" title="' + esc(S.roleNoteTip) + '">' + esc(S.roleNote) + '</button>')
+          + (r.missing || r.lead || r.worker ? '' : '<button class="link" data-act="brief" data-sid="' + esc(r.sid) + '" title="' + esc(S.roleNoteTip) + '">' + esc(S.roleNote) + '</button>')
           + '<button class="link" data-act="remove" data-sid="' + esc(r.sid) + '" title="' + esc(S.remove) + '">✕</button></span></div></div>';
       }
       h += '</div>';
