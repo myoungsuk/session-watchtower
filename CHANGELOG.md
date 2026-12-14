@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.51.0
+
+- **A tighter group board.** A top line with orchestration on or off, open workers, waiting sessions, files not committed and recent commits, and the tasks given to workers (doing, blocked, done today). Chips show one session at a time and a search box filters sessions, tasks and messages. Sessions are small three-line cards with model and conversation size; a name is never cut before its role tag. Waiting sessions get a red box at the top that does not fold; cards and tasks only change color.
+- **Task list on the board.** Link the group's task list file (JSON, such as the file a local task page shows) with *Link a task list file…*. The board shows the current items read-only and refreshes when the file changes. When the file has not changed for more than 2 hours while sessions of the group worked since, a red line names those sessions and offers to open the lead. The age comes from the item and file times, not from a date in a group title.
+- **Decisions waiting in a red box.** The *Decisions waiting* section of the shared memo is shown in a red box above the memo.
+- Handoff files on the board show the file name only (full path on hover).
+
 ## 0.50.0
 
 - **The lead sets each worker's role.** `wt-orch open --role "<role>"` and `wt-orch role "<worker>" "<role>"` put the role in the group and on the board; a worker opened without one is still *Worker*. A worker can never take a deploy or release role, or be the lead.

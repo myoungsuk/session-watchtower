@@ -228,7 +228,7 @@ test('그룹 보드: 기다리는 세션, 세션 현황(커밋 안 한 파일), 
   stub.changeConfig('boardPageSize', 20);
   await waitFor(() => panel.lastPayload().saidSize === 20, '쪽 크기 20');
 
-  // 목차(나를 기다리는 것·세션·일꾼과 할 일(오케스트레이션 그룹만)·지시와 결과·공유 메모)마다 머리줄을 눌러 접고 편다. 접은 칸은 그룹마다 기억하고, 0.24.1에서 접어 둔 지시와 결과도 이어받는다
+  // 목차(세션·작업 목록·일꾼과 할 일(오케스트레이션 그룹만)·지시와 결과·공유 메모)마다. 나를 기다리는 것은 접지 않는 빨간 상자다. 머리줄을 눌러 접고 편다. 접은 칸은 그룹마다 기억하고, 0.24.1에서 접어 둔 지시와 결과도 이어받는다
   assert.strictEqual((panel.webview.html.match(/foldHead\('/g) || []).length, 5, '다섯 목차에 접기 머리줄');
   assert.match(panel.webview.html, /aria-expanded/);
   assert.deepStrictEqual(panel.lastPayload().folded, {});
@@ -491,7 +491,7 @@ test('대장: 그룹에 하나뿐인 고정 지위라 왕관 배지로 맨 위�
   assert.ok(rows().slice(1).every((r) => !r.lead), '대장은 하나');
   const p1 = await waitFor(() => { const x = panel.lastPayload(); return x && x.lead && x.lead.sid === SID.w ? x : null; }, '보드 대장 칸');
   assert.strictEqual(p1.members[0].sid, SID.w, '보드 표에서도 맨 위');
-  assert.match(panel.webview.html, /class="leadcard"/);
+  assert.match(panel.webview.html, /\(r\.lead \? ' lead' : ''\)/, '대장 카드는 금색 테두리(card lead)');
 
   // 보드 표가 감시를 다른 역할로 적어도 대장 표시는 그대로(대장은 보드에 덮이지 않는 고정 지위)
   const memo = path.join(home, 'lead-board.md');

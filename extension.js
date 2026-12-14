@@ -913,7 +913,7 @@ function normalizeGroups(data) {
       // /clear로 이어받은 세션: 옛 세션에 사용자가 붙인 이름(새 세션 이름이 AI 제목인 동안 대신 보여 준다)
       if (v && typeof v.name === 'string' && v.name.trim()) members[sid].name = v.name.trim().slice(0, 200);
     }
-    groups.push({ id: g.id, name: g.name.slice(0, 60), memo: typeof g.memo === 'string' ? g.memo : '', lead: typeof g.lead === 'string' && (members[g.lead] || g.lead === '__none__') ? g.lead : '', members, at: Number(g.at) > 0 ? Number(g.at) : 0, ...(g.orch === true ? { orch: true } : {}) }); // orch: 그룹 오케스트레이션 스위치
+    groups.push({ id: g.id, name: g.name.slice(0, 60), memo: typeof g.memo === 'string' ? g.memo : '', lead: typeof g.lead === 'string' && (members[g.lead] || g.lead === '__none__') ? g.lead : '', members, at: Number(g.at) > 0 ? Number(g.at) : 0, ...(g.orch === true ? { orch: true } : {}), ...(typeof g.tasks === 'string' && g.tasks ? { tasks: g.tasks } : {}) }); // orch: 그룹 오케스트레이션 스위치, tasks: 작업 목록 파일(읽기만)
   }
   return { groups };
 }
@@ -2029,7 +2029,7 @@ async function dirtyFilesOf(cwd) {
 // (0.24.1은 "지시와 결과"만 { 그룹 ID: true }로 따로 기억했다 — 새 값이 없을 때만 그것을 읽는다)
 const BOARD_FOLD_KEY = 'claudeSessionChanges.boardFolded';
 const BOARD_FOLD_OLD_KEY = 'claudeSessionChanges.boardSaidFolded';
-const BOARD_FOLDS = new Set(['waiting', 'sessions', 'orch', 'said', 'memo']);
+const BOARD_FOLDS = new Set(['waiting', 'sessions', 'tasks', 'orch', 'said', 'memo']);
 function boardFolded(id) {
   if (!ctx) return {};
   const f = { ...((ctx.globalState.get(BOARD_FOLD_KEY, {}) || {})[id] || {}) };
@@ -2060,6 +2060,7 @@ async function boardPayload(id) {
       sid, title: s.title, role, state: s.alive ? st.key : 'off', stateLabel: s.alive ? st.label : L('Off'), now: [subText(s, st), nowText(s, st)].filter(Boolean).join(' · '),
       last: s.lastActivity ? fmtAgo(s.lastActivity) : '', files: files.length, add: files.reduce((a, f) => a + (f.add || 0), 0), del: files.reduce((a, f) => a + (f.del || 0), 0),
       commits: shas.size, canOpen: canOpenSession(s), folder: inWorkspace(s) ? '' : s.project || '', paths: files.map((f) => f.path), uncommitted: [],
+      model: modelShort(s.context && s.context.model), ctx: s.context && s.context.used > 0 ? Math.round(s.context.used / 1000) + 'k' : '',
     };
     members.push(row);
     if (s.alive && s.status === 'waiting') {
@@ -2089,6 +2090,7 @@ async function boardPayload(id) {
   const unknown = match.unknown.filter(changedSince).sort();
   const b = boards.get(id);
   const memo = await memoView(g.memo);
+  const tasks = tasksView(g.tasks || '', sids.map((sid) => byId.get(sid)).filter(Boolean));
   const setup = { members: members.length, roles: members.filter((r) => r.role || eff.get(r.sid).lead).length, memo: !!g.memo };
   // 세션마다 고유 색(그룹에 넣은 순서대로 8색을 돌려 쓴다): 세션 표와 지시와 결과에서 같은 세션을 한눈에 찾게
   const colorOf = new Map(sids.map((sid, i) => [sid, i % 8]));
@@ -2113,8 +2115,17 @@ async function boardPayload(id) {
         const s = byId.get(w.sid);
         return { sid: w.sid, name: w.name, role: w.role || '', model: w.model, state: orch.stateText(live, w), closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
-      tasks: d.tasks.slice(-20).reverse().map((t) => ({ n: t.n, status: t.status, title: t.title, who: t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? stampOf(t.checked) : '' })),
+      tasks: d.tasks.slice(-20).reverse().map((t) => ({ n: t.n, status: t.status, title: t.title, who: t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' })),
     };
+    // 맡긴 일 숫자: 하는 중·막힘(실패 포함)·오늘 끝. 진행 막대는 두지 않는다(장부에는 맡긴 일만 있어 하루 진척이 아니다)
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    ledger.counts = {
+      doing: d.tasks.filter((t) => t.status === 'doing').length,
+      blocked: d.tasks.filter((t) => t.status === 'blocked' || t.status === 'failed').length,
+      doneToday: d.tasks.filter((t) => t.status === 'done' && t.checked >= day0.getTime()).length,
+    };
+    ledger.open = orch.openWorkers(d).length;
+    ledger.max = orchCfg().maxWorkers;
   }
   // 지시와 결과는 쪽으로 나눠 보낸다(한 쪽에 몇 개는 설정)
   const all = b ? b.said : [];
@@ -2124,11 +2135,19 @@ async function boardPayload(id) {
   const page = b ? b.saidPage : 0;
   const said = all.slice(page * size, page * size + size).map((x) => ({ ...x, colors: x.sids.map((sid) => (colorOf.has(sid) ? colorOf.get(sid) : -1)) }));
   return {
-    setup, warnings, sync, tableMissing, deployMoved, ledger, lead: leadRow ? { sid: leadRow.sid, title: leadRow.title, state: leadRow.state, stateLabel: leadRow.stateLabel, canOpen: leadRow.canOpen, color: leadRow.color } : null,
+    setup, warnings, sync, tableMissing, deployMoved, ledger, tasks, orch: !!g.orch,
+    totals: { uncommitted: members.reduce((a, r) => a + (r.uncommitted ? r.uncommitted.length : 0), 0), commits: members.reduce((a, r) => a + (r.commits || 0), 0) },
+    lead: leadRow ? { sid: leadRow.sid, title: leadRow.title, state: leadRow.state, stateLabel: leadRow.stateLabel, canOpen: leadRow.canOpen, color: leadRow.color } : null,
     strings: boardStrings(), id, name: g.name, waiting, members, unknown: unknown.slice(0, 200), unknownMore: Math.max(0, unknown.length - 200),
     said, saidAll: all, saidTotal: all.length, saidPage: page, saidPages: pages, saidSize: size, saidBusy: !!(b && b.saidBusy), folded: boardFolded(id), memo, span: spanShort(cfg().lookbackHours),
     roots: (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath),
   };
+}
+
+// 모델 ID를 카드에 보일 짧은 이름으로: claude-opus-5-5 → opus
+function modelShort(id) {
+  const m = /(opus|sonnet|haiku|fable|gpt-[\w.]+|o\d[\w-]*)/i.exec(String(id || ''));
+  return m ? m[1].toLowerCase() : String(id || '').slice(0, 16);
 }
 
 // 메모 파일 경로를 짧게: 작업 폴더 안이면 그 기준, 홈 폴더 안이면 ~/…
@@ -2154,21 +2173,124 @@ async function memoView(file) {
   let html = '';
   try { html = await vscode.commands.executeCommand('markdown.api.render', text); } catch { html = ''; }
   if (typeof html !== 'string' || !html) html = '<pre>' + text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</pre>';
-  return { file, shown: shortPath(file), name: path.basename(file), html };
+  // "결정 대기" 절은 보드 위쪽 칸에 따로 보인다(사용자가 답해야 할 것). 절이 없거나 비었으면 메모 전체만
+  let waitingHtml = '';
+  const sec = memoWaitingSection(text);
+  if (sec) {
+    try { waitingHtml = await vscode.commands.executeCommand('markdown.api.render', sec); } catch { waitingHtml = ''; }
+    if (typeof waitingHtml !== 'string') waitingHtml = '';
+  }
+  return { file, shown: shortPath(file), name: path.basename(file), html, waitingHtml };
+}
+
+// 메모의 "결정 대기" 절(제목 줄 아래부터 같은 깊이 이상의 다음 제목 전까지). 대장 보드 틀(teamBoardTemplate)과 협업보드의 "0. 사용자 결정 대기"
+const MEMO_WAITING_RE = /^(#{1,6})\s+(?:\d+(?:\.\d+)*\.?\s+)?(?:.*결정\s*대기|decisions? waiting)/i;
+function memoWaitingSection(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  let i = lines.findIndex((l) => MEMO_WAITING_RE.test(l));
+  if (i < 0) return '';
+  const depth = MEMO_WAITING_RE.exec(lines[i])[1].length;
+  const out = [];
+  for (let j = i + 1; j < lines.length; j++) {
+    const h = /^(#{1,6})\s/.exec(lines[j]);
+    if (h && h[1].length <= depth) break;
+    out.push(lines[j]);
+  }
+  const body = out.join('\n').trim();
+  return body.length > 60000 ? body.slice(0, 60000) : body;
+}
+
+// 작업 목록 파일(읽기만): 세션들이 고치는 JSON 할 일 목록. 보드는 첫 묶음(지금 묶음)을 보여 주고,
+// 마지막 갱신 뒤에도 세션이 일했는데 STALE_MS 넘게 그대로면 경고한다(12-09 대장이 이틀 동안 안 고친 일)
+const TASKS_STALE_MS = 2 * 3600000;
+const TASK_STATUS = Object.assign(Object.create(null), { doing: 'doing', 'in-progress': 'doing', in_progress: 'doing', active: 'doing', wait: 'wait', waiting: 'wait', blocked: 'wait', done: 'done', completed: 'done', todo: 'todo', pending: 'todo' }); // 원형 없는 객체: "constructor" 같은 값이 상태로 읽히지 않게
+// "2026-12-14 13:58"(그 컴퓨터 시각), ISO, 밀리초 숫자를 읽는다. 못 읽으면 NaN
+function parseWhen(v) {
+  if (typeof v === 'number') return v > 0 ? v : NaN;
+  if (typeof v !== 'string' || !v.trim()) return NaN;
+  // 시는 한 자리("9:58")도, 시각 없는 날짜("2026-12-14", 그날 0시)도 읽는다
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d{1,2}):(\d\d)(?::(\d\d))?)?$/.exec(v.trim());
+  if (m) {
+    // 없는 날짜·시각("2026-13-45 99:99")은 넘겨 계산하지 않고 버린다
+    const h = +(m[4] || 0), mi = +(m[5] || 0);
+    const d = new Date(+m[1], +m[2] - 1, +m[3], h, mi, +(m[6] || 0));
+    return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && d.getHours() === h && d.getMinutes() === mi ? d.getTime() : NaN;
+  }
+  // 그 밖에는 연도부터 쓴 ISO(시간대 포함)만: "12-14 13:58"·"12/10"을 Date.parse가 2001년으로 읽는다
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v.trim())) return NaN;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : NaN;
+}
+function shortWhen(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  const today = new Date();
+  const same = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return (same ? '' : `${d.getMonth() + 1}/${d.getDate()} `) + `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function tasksView(file, sessions, now = Date.now()) {
+  if (!file) return { file: '' };
+  const base = { file, shown: shortPath(file), name: path.basename(file) };
+  let data;
+  let mtime = 0;
+  try {
+    const st = fs.statSync(file);
+    mtime = st.mtimeMs;
+    if (st.size > 2 * 1024 * 1024) return { ...base, error: L('The task list file is too large to show here ({0} KB).', Math.round(st.size / 1024)) };
+    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { ...base, error: e instanceof SyntaxError ? L('The task list file is not valid JSON: {0}', file) : L('The task list file cannot be read: {0}', file) };
+  }
+  const groups = data && Array.isArray(data.groups) ? data.groups : data && Array.isArray(data.items) ? [{ title: '', note: '', items: data.items }] : null;
+  if (!groups) return { ...base, error: L('The task list file has no "groups" or "items" list: {0}', file) };
+  const str = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+  // 미래 시각(연도를 잘못 적음)은 버린다: 그 값이 가장 늦은 갱신으로 잡히면 멈춤 경고가 영영 꺼진다
+  const ok = (t) => Number.isFinite(t) && t <= now + 60000;
+  let last = ok(parseWhen(data.updated)) ? parseWhen(data.updated) : NaN;
+  for (const g of groups) for (const it of (g && Array.isArray(g.items) ? g.items : [])) {
+    for (const t of [parseWhen(it && it.checked), parseWhen(it && it.since)]) if (ok(t) && !(t <= last)) last = t;
+  }
+  if (!Number.isFinite(last)) last = mtime;
+  const cur = groups.find((g) => g && Array.isArray(g.items)) || { items: [] };
+  const counts = { doing: 0, wait: 0, todo: 0, done: 0 };
+  const statusOf = (it) => TASK_STATUS[String(it.status || '').toLowerCase()] || 'todo';
+  const all = cur.items.filter((it) => it && typeof it === 'object');
+  for (const it of all) counts[statusOf(it)]++; // 숫자는 전부, 보여 주는 줄은 300개까지
+  const items = all.slice(0, 300).map((it) => {
+    const status = statusOf(it);
+    const at = [parseWhen(it.checked), parseWhen(it.since)].find(Number.isFinite);
+    return { title: str(it.title, 300), status, who: str(it.who, 60), note: str(it.note, 400), at: at ? shortWhen(at) : '' };
+  });
+  // 마지막 갱신 뒤에 일한 세션: 그 동안 목록을 안 고쳤다는 뜻(아무도 안 일했으면 주말·밤이라 경고하지 않는다)
+  const workedSince = sessions.filter((x) => x.lastActivity > last + 60000).map((x) => x.title);
+  return {
+    ...base, title: str(cur.title, 200), note: str(cur.note, 400), counts, items, last: last ? shortWhen(last) : '', lastAgo: last ? fmtAgo(last) : '',
+    stale: !!last && now - last > TASKS_STALE_MS && workedSince.length > 0, staleBy: workedSince.slice(0, 6), staleHours: last ? Math.floor((now - last) / 3600000) : 0,
+  };
 }
 
 function boardStrings() {
   return {
-    waiting: L('Waiting for you'), noneWaiting: L('No session in this group is waiting for you.'), sessions: L('Sessions'),
-    role: L('Role'), session: L('Session'), state: L('State'), now: L('Doing now'), changed: L('Changed'), uncommitted: L('Not committed'), commits: L('Commits'), last: L('Last talk'),
+    waiting: L('Waiting for you'), sessions: L('Sessions'), uncommitted: L('Not committed'), commits: L('Commits'),
     setRole: L('Set role'), remove: L('Remove from group'), open: L('Open conversation'), otherFolder: L('From another folder ({0}): click to open it in the VS Code window of that folder.', '{0}'),
     unknownTitle: L('Changes no session log explains (last {0})', '{0}'), unknownTip: L('Uncommitted files in these repositories that changed within the time range but are not in any session log: edited by hand or by another tool. Older uncommitted files (backups, files never added to git) are left out.'),
     said: L('Instructions and results'), foldTip: L('Click to fold or unfold.'), saidTip: L('What you typed to these sessions, newest first, with the first line of each session\'s last answer to it. Messages from other sessions and system notes are left out; the same message sent to several sessions is shown once.'),
     saidNone: L('Nothing yet.'), saidBusy: L('Reading your messages…'), moreTip: L('Click to see the whole text'), openTip: L('Open this session'), prev: L('Previous'), next: L('Next'), first: L('Newest'),
     range: L('{0}–{1} of {2}', '{0}', '{1}', '{2}'), perPage: L('{0} per page · change', '{0}'), noReply: L('(no written answer)'),
     orchTitle: L('Workers and tasks'), orchTip: L('The lead\'s task list (wt-orch): the workers it opened, their roles and models, the tasks it gave and the results they reported. The lead talks to workers with SendMessage, so this work is not in "Instructions and results".'),
-    orchNone: L('The lead has not opened a worker yet.'), worker: L('Worker'), modelCol: L('Model'), handoff: L('Handoff'), task: L('Task'), result: L('Result'),
-    tdoing: L('doing'), tdone: L('done'), tfailed: L('failed'), tblocked: L('blocked'), openFileTip: L('Open this file'),
+    orchNone: L('The lead has not opened a worker yet.'), handoff: L('Handoff'),
+    tdoing: L('doing'), tdone: L('done'), tfailed: L('failed'), tblocked: L('blocked'), twait: L('waiting'), ttodo: L('to do'), openFileTip: L('Open this file'),
+    orchOn: L('Orchestration on'), orchOff: L('Orchestration off'), orchPillTip: L('Whether the lead of this group may open worker sessions by itself (wt-orch). Change it with the switch on the group row.'),
+    openWorkers: L('Open workers'), uncommittedTip: L('Files changed by the sessions of this group and not committed yet'),
+    commitsTip: L('Commits by the sessions of this group within the time range chosen for the board ({0})', '{0}'), recentCommits: L('Recent commits'),
+    givenTasks: L('Tasks given to workers:'), doneToday: L('done today'), all: L('All'), findPh: L('Find a session, task or message'),
+    busyN: L('{0} working', '{0}'), noMatch: L('Nothing matches.'), uncommittedShort: L('not committed'), filesShort: L('files'), noFiles: L('no changed files'),
+    tasksTitle: L('Task list'), tasksTip: L('The task list file of this group (JSON, the same file a task page may show). The board only reads it; the lead updates the file.'),
+    tasksNone: L('No task list file linked. Link the JSON file the lead keeps the tasks in.'), linkTasks: L('Link a task list file…'),
+    tasksLast: L('last updated {0} ({1})', '{0}', '{1}'),
+    tasksStale: L('The task list has not changed for {0} hours (last {1}), but these sessions worked since: {2}. Ask the lead to update it.', '{0}', '{1}', '{2}'),
+    openLead: L('Open the lead'), tasksEmpty: L('The current group of the task list has no items.'), tasksLater: L('To do later'), tasksDone: L('Done'),
+    decideTitle: L('Decisions waiting for you'),
     memo: L('Shared memo'), memoNone: L('No memo file linked. Link a Markdown file the sessions also read and write (like a coordination board), or create a new one.'),
     linkMemo: L('Link a file…'), newMemo: L('Create a memo file'), openMemo: L('Open in editor'), unlinkMemo: L('Unlink'),
     addSessions: L('Add sessions…'), copyBoard: L('Copy board as Markdown'), refresh: L('Refresh'), empty: L('No sessions in this group yet. Use "Add sessions…" or the group button on a session row.'),
@@ -2202,6 +2324,16 @@ function boardMarkdown(p) {
     lines.push('', `### ${L('Workers and tasks')}`);
     for (const w of p.ledger.workers) lines.push(`- ${w.name}${w.role ? ` (${w.role})` : ''} · ${w.model} · ${w.state}${w.handoff ? ' · ' + L('Handoff') + ': `' + w.handoff + '`' : ''}`);
     for (const t of p.ledger.tasks) lines.push(`- ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' · `' + t.handoff + '`' : ''}`);
+  }
+  const T = p.tasks;
+  if (T && T.file) {
+    lines.push('', `### ${L('Task list')}${T.title ? ` · ${T.title}` : ''}`);
+    if (T.error) lines.push('- ' + T.error);
+    else {
+      if (T.stale) lines.push('- ⚠ ' + L('The task list has not changed for {0} hours (last {1}), but these sessions worked since: {2}. Ask the lead to update it.', T.staleHours, T.last, (T.staleBy || []).join(', ')));
+      const mark = { doing: '[~]', wait: '[!]', todo: '[ ]', done: '[x]' };
+      for (const it of (T.items || []).filter((x) => x.status !== 'done').slice(0, 50)) lines.push(`- ${mark[it.status] || '[ ]'} ${it.title}${it.who ? ` — ${it.who}` : ''}${it.note ? ` · ${it.note.replace(/\s+/g, ' ')}` : ''}`);
+    }
   }
   const recentSaid = p.saidAll || p.said || [];
   if (recentSaid.length) {
@@ -2257,6 +2389,14 @@ function watchMemo(id, file) {
   if (file) fs.watchFile(file, { interval: 2000 }, b.onMemo);
 }
 
+function watchTasks(id, file) {
+  const b = boards.get(id);
+  if (!b || b.watchedTasks === file) return;
+  if (b.watchedTasks) fs.unwatchFile(b.watchedTasks, b.onMemo);
+  b.watchedTasks = file || '';
+  if (file) fs.watchFile(file, { interval: 2000 }, b.onMemo);
+}
+
 async function postBoard(id) {
   const b = boards.get(id);
   if (!b) return;
@@ -2265,6 +2405,7 @@ async function postBoard(id) {
   if (!p.gone) {
     b.panel.title = L('Board · {0}', p.name);
     watchMemo(id, p.memo.file);
+    watchTasks(id, p.tasks.file);
   }
   b.panel.webview.postMessage({ type: 'render', payload: p });
 }
@@ -2331,6 +2472,23 @@ async function newMemo(id) {
   vscode.window.showInformationMessage(L('Memo file linked: {0}. The role notes now point the sessions to it.', file));
 }
 
+// 작업 목록 파일 연결: 보드는 읽기만 한다(고치는 것은 세션들)
+async function linkTasks(id) {
+  const g = groupById(id);
+  if (!g) return;
+  const ws = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+  const pick = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: L('Link'), filters: { JSON: ['json'] }, defaultUri: ws ? ws.uri : undefined });
+  if (!pick || !pick[0]) return;
+  const file = pick[0].fsPath;
+  updateGroups((d) => { const t = d.groups.find((x) => x.id === id); if (!t) return false; t.tasks = file; });
+  refreshBoard(id);
+}
+
+function unlinkTasks(id) {
+  updateGroups((d) => { const t = d.groups.find((x) => x.id === id); if (!t) return false; delete t.tasks; });
+  refreshBoard(id);
+}
+
 function unlinkMemo(id) {
   updateGroups((d) => { const t = d.groups.find((x) => x.id === id); if (!t) return false; t.memo = ''; });
   refreshBoard(id);
@@ -2354,7 +2512,7 @@ async function openGroupBoard(id) {
   const had = boards.get(g.id);
   if (had) { had.panel.reveal(); return had.panel; }
   const panel = vscode.window.createWebviewPanel('sessionWatchtower.board', L('Board · {0}', g.name), vscode.ViewColumn ? vscode.ViewColumn.Active : undefined, { enableScripts: true, retainContextWhenHidden: true });
-  const b = { panel, said: [], saidAt: 0, saidBusy: false, watched: '', lastPayload: null };
+  const b = { panel, said: [], saidAt: 0, saidBusy: false, watched: '', watchedTasks: '', lastPayload: null };
   b.onMemo = () => postBoard(g.id);
   boards.set(g.id, b);
   panel.webview.html = boardHtml(panel.webview);
@@ -2406,6 +2564,9 @@ async function openGroupBoard(id) {
     else if (m.type === 'linkMemo') linkMemo(g.id);
     else if (m.type === 'newMemo') newMemo(g.id);
     else if (m.type === 'unlinkMemo') unlinkMemo(g.id);
+    else if (m.type === 'linkTasks') linkTasks(g.id);
+    else if (m.type === 'unlinkTasks') unlinkTasks(g.id);
+    else if (m.type === 'openTasks') { const cur = groupById(g.id); if (cur && cur.tasks) Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(cur.tasks))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', cur.tasks))); }
     else if (m.type === 'openMemo') { const cur = groupById(g.id); if (cur && cur.memo) vscode.window.showTextDocument(vscode.Uri.file(cur.memo)); }
     else if (m.type === 'refresh') { dirtyMemo.clear(); refreshSaid(g.id, true); postBoard(g.id); }
     else if (m.type === 'copyBoard' && b.lastPayload && !b.lastPayload.gone) {
@@ -2415,6 +2576,7 @@ async function openGroupBoard(id) {
   });
   panel.onDidDispose(() => {
     if (b.watched) fs.unwatchFile(b.watched, b.onMemo);
+    if (b.watchedTasks) fs.unwatchFile(b.watchedTasks, b.onMemo);
     boards.delete(g.id);
   });
   return panel;
@@ -2427,99 +2589,143 @@ function boardHtml(webview) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} data:; script-src 'nonce-${n}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
-  body { margin: 0; padding: 14px 22px 40px; font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); background: var(--vscode-editor-background); }
-  h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
-  h2 { margin: 22px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--vscode-descriptionForeground); display: flex; align-items: center; gap: 8px; }
+  body { --ok: var(--vscode-charts-green, #3fb27f); --run: var(--vscode-charts-orange, #d18616); --bad: var(--vscode-charts-red, #e0645a); --gold: var(--vscode-charts-yellow, #cca700); --info: var(--vscode-charts-blue, #3794ff);
+    --line: var(--vscode-widget-border, rgba(128,128,128,.3)); --panel: color-mix(in srgb, var(--vscode-foreground) 4%, var(--vscode-editor-background));
+    margin: 0; padding: 0 20px 40px; font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+  header.top { position: sticky; top: 0; z-index: 5; background: var(--vscode-editor-background); padding: 12px 0 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .hrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  h1 { margin: 0 6px 0 0; font-size: 18px; font-weight: 700; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--vscode-descriptionForeground); white-space: nowrap; }
+  .pill b { color: var(--vscode-foreground); font-weight: 600; }
+  .pill.on { border-color: var(--ok); color: var(--ok); }
+  .pill.on .sw2 { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .pill.alert { border-color: var(--bad); color: var(--bad); }
+  .pill.alert b { color: var(--bad); }
+  .btns { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+  .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 7px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .counts .k { display: inline-flex; align-items: center; gap: 5px; }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .chip { display: inline-flex; align-items: center; font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .chip.sel { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: transparent; }
+  input.q { margin-left: auto; min-width: 140px; width: 230px; font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--vscode-input-border, var(--line)); background: var(--vscode-input-background); color: var(--vscode-input-foreground); }
+  h2 { margin: 18px 0 6px; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  h2 .sub2 { font-size: 12px; font-weight: 400; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   h2.fold { cursor: pointer; user-select: none; }
-  h2.fold:hover { color: var(--vscode-foreground); }
   h2.fold:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-  h2.fold .chev { display: inline-block; width: 10px; transform: rotate(90deg); transition: transform 0.1s; }
+  h2.fold .chev { display: inline-block; width: 10px; font-size: 11px; color: var(--vscode-descriptionForeground); transform: rotate(90deg); transition: transform 0.1s; }
   h2.fold.closed .chev { transform: none; }
   @media (prefers-reduced-motion: reduce) { h2.fold .chev { transition: none; } }
-  .count { min-width: 18px; padding: 0 6px; font-size: 11px; line-height: 17px; text-align: center; border-radius: 9px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); letter-spacing: 0; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
-  button { font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); cursor: pointer; }
+  .count { min-width: 18px; padding: 0 6px; font-size: 11px; line-height: 17px; text-align: center; border-radius: 9px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); font-weight: 400; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 4px; }
+  button { font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 4px; border: 1px solid var(--vscode-button-border, transparent); color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); cursor: pointer; }
   button:hover { background: var(--vscode-button-secondaryHoverBackground); }
   button:disabled { opacity: 0.45; cursor: default; }
   button.link { border: 0; background: transparent; color: var(--vscode-textLink-foreground); padding: 0 4px; }
   button.link:hover { text-decoration: underline; background: transparent; }
   .muted { color: var(--vscode-descriptionForeground); }
-  .wait { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin: 4px 0; border-radius: 4px; border-left: 3px solid var(--vscode-charts-blue); background: color-mix(in srgb, var(--vscode-charts-blue) 10%, transparent); }
-  .wait .t { font-weight: 600; }
-  .wait .d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); font-size: 12px; }
-  table { border-collapse: collapse; width: 100%; }
-  th { text-align: left; font-weight: 600; font-size: 12px; color: var(--vscode-descriptionForeground); padding: 4px 8px; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.35)); }
-  td { padding: 6px 8px; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.18)); vertical-align: top; }
-  tr.sess:hover td { background: var(--vscode-list-hoverBackground); }
-  .dot { display: inline-block; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-  .dot.busy { border: 2px solid var(--vscode-charts-green); border-top-color: transparent; animation: spin 0.9s linear infinite; }
-  .dot.waiting { background: var(--vscode-charts-blue); }
-  .dot.done { background: var(--vscode-charts-orange); }
-  .dot.idle { background: var(--vscode-descriptionForeground); opacity: .45; }
-  .dot.off, .dot.gone { border: 1.5px solid var(--vscode-descriptionForeground); opacity: .6; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
-  .role { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 3px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.45)); cursor: pointer; white-space: nowrap; }
-  .role.none { border-style: dashed; color: var(--vscode-descriptionForeground); }
-  .orcht { margin-bottom: 10px; }
-  .orcht td { padding: 4px 8px; vertical-align: top; word-break: break-word; }
-  .orcht tr.closedw td { color: var(--vscode-descriptionForeground); }
-  .orcht .title { cursor: pointer; }
-  .orcht .title:hover, .hf:hover { text-decoration: underline; color: var(--vscode-textLink-foreground); }
-  .hf { cursor: pointer; font-family: var(--vscode-editor-font-family); font-size: 12px; word-break: break-all; }
-  .tst { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 3px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.45)); white-space: nowrap; }
-  .tst.done { border-color: var(--vscode-charts-green); color: var(--vscode-charts-green); }
-  .tst.failed { border-color: var(--vscode-charts-red); color: var(--vscode-charts-red); }
-  .tst.blocked { border-color: var(--vscode-charts-orange); color: var(--vscode-charts-orange); }
-  .role.board { border-style: dashed; border-color: var(--vscode-textLink-foreground); }
+  .one { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .waitbox { margin-top: 12px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+  .waitbox .wh { color: var(--bad); font-weight: 700; margin-bottom: 2px; }
+  .wait { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid color-mix(in srgb, var(--bad) 25%, transparent); }
+  .wait:first-of-type { border-top: 0; }
+  .wait code { font-family: var(--vscode-editor-font-family); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+  .card { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--sc, var(--line)); border-radius: 8px; padding: 6px 10px; display: grid; gap: 2px; }
+  .card.lead { border-color: color-mix(in srgb, var(--gold) 55%, transparent); border-left-color: var(--gold); background: color-mix(in srgb, var(--gold) 7%, var(--panel)); }
+  .card.offw { opacity: .6; }
+  .card .l { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .card .title { font-weight: 700; flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .leadtag { flex: none; }
+  .card .role { flex: 0 1000 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+  .card .rt { flex: none; margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+  .card .st { flex: none; font-size: 12px; white-space: nowrap; }
+  .card .now { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .card .nums { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .card .nums b { color: var(--vscode-foreground); font-weight: 600; }
+  .card .acts { flex: none; margin-left: auto; display: flex; gap: 2px; white-space: nowrap; }
   .title { font-weight: 600; cursor: pointer; }
-  .title.other { cursor: default; font-weight: 500; }
-  .now { color: var(--vscode-descriptionForeground); }
-  .now.busy { color: var(--vscode-charts-green); }
-  .now.waiting { color: var(--vscode-charts-blue); }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .a { color: var(--vscode-gitDecoration-addedResourceForeground); }
-  .r { color: var(--vscode-gitDecoration-deletedResourceForeground); }
-  .unc { color: var(--vscode-gitDecoration-modifiedResourceForeground); cursor: help; }
-  .warnbox { margin-top: 6px; padding: 8px 12px; border-radius: 4px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 9%, transparent); }
+  .title:hover { text-decoration: underline; }
+  .title.other { cursor: default; font-weight: 500; text-decoration: none; }
+  .crown { color: var(--gold); flex: none; }
+  .role { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+  .role.none { border-style: dashed; }
+  .role.board { border-style: dashed; border-color: var(--vscode-textLink-foreground); }
+  .role.plain { cursor: default; }
+  .leadtag { display: inline-flex; align-items: center; font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 999px; font-weight: 600; color: var(--vscode-editor-background); background: var(--gold); white-space: nowrap; }
+  .dot { display: inline-block; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+  .dot.busy { border: 2px solid var(--run); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+  .dot.waiting { border: 2px dashed var(--bad); }
+  .dot.done { background: var(--ok); }
+  .dot.idle { border: 1.5px solid var(--vscode-descriptionForeground); }
+  .dot.off, .dot.gone { border: 1.5px solid var(--vscode-descriptionForeground); opacity: .5; }
+  .st.busy { color: var(--run); } .st.waiting { color: var(--bad); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .dot.busy, .mk.doing { animation: none; } }
+  .a { color: var(--vscode-gitDecoration-addedResourceForeground, var(--ok)); }
+  .r { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--bad)); }
+  .unc { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--run)); cursor: help; }
+  .item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; margin: 4px 0; }
+  .item.doing { border-color: color-mix(in srgb, var(--run) 55%, transparent); }
+  .item.wait, .item.blocked { border-color: color-mix(in srgb, var(--run) 75%, transparent); border-style: dashed; }
+  .item.failed { border-color: color-mix(in srgb, var(--bad) 70%, transparent); }
+  .item .ttl { font-weight: 600; overflow-wrap: anywhere; }
+  .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .item .tn { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+  .mk { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .mk.doing { border: 2px solid var(--run); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+  .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
+  .mk.done::after { content: "✓"; }
+  .mk.wait, .mk.blocked { border: 2px solid var(--run); color: var(--run); }
+  .mk.wait::after, .mk.blocked::after { content: "!"; }
+  .mk.failed { border: 2px solid var(--bad); color: var(--bad); }
+  .mk.failed::after { content: "×"; }
+  .mk.todo { border: 1.5px solid var(--vscode-descriptionForeground); }
+  .k .mk { width: 13px; height: 13px; margin: 0; font-size: 9px; }
+  .who { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 600; padding: 0 8px; border-radius: 999px; color: var(--vscode-editor-background); background: var(--sc, var(--vscode-descriptionForeground)); white-space: nowrap; vertical-align: 1px; }
+  .stale { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, transparent); font-size: 12.5px; }
+  .stale button { margin-left: auto; }
+  details.more > summary { cursor: pointer; color: var(--vscode-descriptionForeground); font-size: 12.5px; padding: 4px 2px; }
+  .wlist { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+  .wk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); max-width: 100%; }
+  .wk.closedw { opacity: .55; }
+  .hf { cursor: pointer; font-family: var(--vscode-editor-font-family); font-size: 12px; color: var(--vscode-textLink-foreground); white-space: nowrap; }
+  .hf:hover { text-decoration: underline; }
+  .warnbox { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 9%, transparent); }
   .warnbox code, .paths code { font-size: 12px; }
   .paths { margin: 6px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; }
-  .said { border-top: 1px solid var(--vscode-widget-border, rgba(128,128,128,.18)); }
-  .said .it { display: grid; grid-template-columns: 9em 11em minmax(0, 1fr); gap: 2px 12px; padding: 6px 4px; cursor: pointer; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.18)); align-items: baseline; }
+  .said { border-top: 1px solid var(--line); }
+  .said .it { display: grid; grid-template-columns: 9em 11em minmax(0, 1fr); gap: 2px 12px; padding: 6px 4px; cursor: pointer; border-bottom: 1px solid var(--line); align-items: baseline; }
   .said .it:hover { background: var(--vscode-list-hoverBackground); }
   .said .ts { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 12px; }
-  .said .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .said .who2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--vscode-descriptionForeground); }
   .said .txt { word-break: break-word; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .said .rep { grid-column: 3; font-size: 12px; color: var(--vscode-descriptionForeground); word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .said .it.open .txt, .said .it.open .rep { display: block; -webkit-line-clamp: unset; }
   .said .rep b { font-weight: 600; }
-  /* 세션마다 고유 색: 상태 색(초록·파랑·주황)과 겹치지 않게 터미널 색을 쓴다 */
-  /* 이웃한 번호끼리 색이 비슷하지 않게(보라·노랑·하늘·회색 다음에 밝은 색) */
+  /* 세션마다 고유 색: 상태 색(초록·주황·빨강)과 겹치지 않게 터미널 색을 쓴다. 이웃한 번호끼리 비슷하지 않게 */
   .c0 { --sc: var(--vscode-terminal-ansiMagenta, #bc3fbc); } .c1 { --sc: var(--vscode-terminal-ansiYellow, #e5e510); } .c2 { --sc: var(--vscode-terminal-ansiCyan, #11a8cd); } .c3 { --sc: var(--vscode-terminal-ansiBrightBlack, #666666); }
   .c4 { --sc: var(--vscode-terminal-ansiBrightMagenta, #d670d6); } .c5 { --sc: var(--vscode-terminal-ansiBrightYellow, #f5f543); } .c6 { --sc: var(--vscode-terminal-ansiBrightCyan, #29b8db); } .c7 { --sc: var(--vscode-terminal-ansiBrightBlue, #3b8eea); }
-  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; background: var(--sc, transparent); vertical-align: 0; }
+  .sw { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; background: var(--sc, transparent); vertical-align: 0; }
   .said .it[class*=" c"] { border-left: 3px solid var(--sc); }
   .said .wl { cursor: pointer; }
   .said .wl:hover { text-decoration: underline; color: var(--vscode-textLink-foreground); }
   .pager { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
   .pager .muted { margin: 0 6px; }
-  .syncbox { margin: 10px 0 4px; padding: 8px 14px; border-radius: 4px; border: 1px dashed var(--vscode-textLink-foreground); }
+  .syncbox { margin: 10px 0 4px; padding: 8px 14px; border-radius: 8px; border: 1px dashed var(--vscode-textLink-foreground); }
   .syncbox ul { margin: 4px 0 8px; padding-left: 20px; }
   .syncbox .srow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-  .leadcard { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; padding: 10px 14px; border-radius: 6px; border: 1px solid var(--vscode-charts-yellow, #cca700); background: color-mix(in srgb, var(--vscode-charts-yellow, #cca700) 10%, transparent); }
-  .leadcard .crown { color: var(--vscode-charts-yellow, #cca700); }
-  .leadcard .ltitle { font-weight: 600; font-size: 14px; }
-  .leadcard .lsub { flex-basis: 100%; font-size: 12px; }
-  .leadtag { display: inline-flex; align-items: center; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 3px; font-weight: 600; color: var(--vscode-editor-background); background: var(--vscode-charts-yellow, #cca700); white-space: nowrap; }
-  .setup { margin: 10px 0 4px; padding: 8px 14px; border-radius: 4px; border: 1px dashed var(--vscode-widget-border, rgba(128,128,128,.5)); }
+  .setup { margin: 10px 0 4px; padding: 8px 14px; border-radius: 8px; border: 1px dashed var(--line); }
   .setup ol { margin: 6px 0 2px; padding-left: 20px; }
   .setup li { margin: 2px 0; }
   .setup li.done { color: var(--vscode-descriptionForeground); }
-  .memo { margin-top: 6px; padding: 4px 16px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.3)); border-radius: 4px; max-height: 70vh; overflow: auto; }
-  .memo table { width: auto; }
-  .memo td, .memo th { border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.3)); }
+  .decide { margin: 6px 0; padding: 4px 14px; border-radius: 8px; border: 1px solid var(--bad); max-height: 40vh; overflow: auto; }
+  .decide .dh { color: var(--bad); font-weight: 700; margin-top: 4px; }
+  .memo { margin-top: 6px; padding: 4px 16px; border: 1px solid var(--line); border-radius: 8px; max-height: 70vh; overflow: auto; }
+  .memo table, .decide table { width: auto; border-collapse: collapse; }
+  .memo td, .memo th, .decide td, .decide th { border: 1px solid var(--line); padding: 3px 7px; }
   .memo pre { white-space: pre-wrap; }
-  .memo a { color: var(--vscode-textLink-foreground); }
+  .memo a, .decide a { color: var(--vscode-textLink-foreground); }
+  .empty { color: var(--vscode-descriptionForeground); font-size: 12px; margin: 4px 0; }
 </style></head><body>
 <div id="root"></div>
 <script nonce="${n}">
@@ -2541,50 +2747,89 @@ function boardHtml(webview) {
     return '<h2 class="fold' + (f ? ' closed' : '') + '" data-fold="' + key + '" role="button" tabindex="0" aria-expanded="' + (f ? 'false' : 'true') + '" title="' + esc((tip ? tip + '\\n' : '') + S.foldTip) + '"><span class="chev">›</span>' + inner + '</h2><div class="foldbody"' + (f ? ' hidden' : '') + '>';
   }
   // 보드는 세션이 일할 때마다(몇 초마다) 다시 그려진다. 내용이 같으면 그리지 않고,
-  // 다시 그릴 때는 안쪽 스크롤 칸(공유 메모·경로 목록)과 페이지의 스크롤 위치를 그대로 둔다(안 그러면 읽던 메모가 맨 위로 튄다)
+  // 다시 그릴 때는 안쪽 스크롤 칸(공유 메모·경로 목록)과 페이지의 스크롤 위치, 찾기 칸의 입력 위치를 그대로 둔다(안 그러면 읽던 메모가 맨 위로 튄다)
   let lastJson = '';
+  let lastP = null;
+  // 거르기(세션 하나만)와 찾기(글자)는 화면에만 둔다: 확장에 보내지 않고, 다시 그려도 유지
+  let flt = '';
+  let q = '';
+  const openDet = new Set();
   function render(p) {
     const json = JSON.stringify(p);
     if (json === lastJson) return;
     lastJson = json;
+    lastP = p;
+    paint();
+  }
+  function paint() {
+    if (!lastP) return;
     const keep = {};
     root.querySelectorAll('[data-scroll]').forEach((el) => { keep[el.dataset.scroll] = [el.scrollTop, el.scrollLeft]; });
     const pageY = window.scrollY;
-    draw(p);
+    const a = document.activeElement;
+    const typing = a && a.id === 'q' ? [a.selectionStart, a.selectionEnd] : null;
+    draw(lastP);
     root.querySelectorAll('[data-scroll]').forEach((el) => { const k = keep[el.dataset.scroll]; if (k) { el.scrollTop = k[0]; el.scrollLeft = k[1]; } });
     if (Math.abs(window.scrollY - pageY) > 1) window.scrollTo(0, pageY);
+    if (typing) { const i = document.getElementById('q'); if (i) { i.focus(); try { i.setSelectionRange(typing[0], typing[1]); } catch (e) { /* 무시 */ } } }
   }
+  const has = (...xs) => { if (!q) return true; const n = q.toLowerCase(); return xs.some((x) => String(x || '').toLowerCase().includes(n)); };
+  const base = (f) => String(f || '').split(/[\\\\/]/).pop();
   function draw(p) {
     S = p.strings || {};
     roots = p.roots || [];
     folded0 = p.folded || {};
     if (p.gone) { root.innerHTML = '<p class="muted">' + esc(S.gone) + '</p>'; return; }
-    let h = '<h1>' + esc(p.name) + '</h1>'
-      + '<div class="bar"><button data-act="add">' + esc(S.addSessions) + '</button><button data-act="planTeam" title="' + esc(S.planTip) + '">' + esc(S.plan) + '</button><button data-act="copyBoard">' + esc(S.copyBoard) + '</button><button data-act="refresh">' + esc(S.refresh) + '</button></div>';
-    // 대장 칸: 사용자는 대장하고만 이야기하면 된다
-    if (p.lead) {
-      h += '<div class="leadcard"><span class="crown">' + crown + '</span><b>' + esc(S.leadName) + '</b><span class="sw c' + (p.lead.color >= 0 ? p.lead.color : '') + '"></span>'
-        + '<span class="ltitle">' + esc(p.lead.title) + '</span><span class="dot ' + esc(p.lead.state) + '"></span><span class="muted">' + esc(p.lead.stateLabel) + '</span>'
-        + (p.lead.canOpen ? '<button data-act="open" data-sid="' + esc(p.lead.sid) + '">' + esc(S.open) + '</button>' : '') + '<div class="muted lsub">' + esc(S.leadCard) + '</div></div>';
-    } else if (p.members.length) h += '<div class="muted" style="margin:8px 0">' + esc(S.noLead) + '</div>';
-    // 0. 시작하기: 세션·역할·메모가 갖춰질 때까지 순서를 보여 준다
+    if (flt && !p.members.some((r) => r.sid === flt)) flt = '';
+    // 세션 이름(소문자) → 색. 작업 목록·장부의 "누가"를 같은 색으로
+    const colorBy = new Map();
+    for (const r of p.members) colorBy.set(String(r.title || '').toLowerCase(), r.color);
+    const fltTitle = flt ? String((p.members.find((r) => r.sid === flt) || {}).title || '').toLowerCase() : '';
+    const whoOk = (who) => !flt || String(who || '').toLowerCase() === fltTitle;
+    const whoChip = (who) => { if (!who) return ''; const c = colorBy.get(String(who).toLowerCase()); return '<span class="who' + (c >= 0 ? ' c' + c : '') + '">' + esc(who) + '</span>'; };
+    const stl = { doing: S.tdoing, done: S.tdone, failed: S.tfailed, blocked: S.tblocked, wait: S.twait, todo: S.ttodo };
+    const mk = (st) => '<span class="mk ' + esc(st) + '"' + (stl[st] ? ' title="' + esc(stl[st]) + '"' : '') + '></span>';
+    // 머리: 이름, 상태 알약, 단추, 맡긴 일 숫자, 거르기·찾기
+    const waitingN = p.waiting.length;
+    let h = '<header class="top"><div class="hrow"><h1>' + esc(p.name) + '</h1>';
+    if (p.lead) h += p.orch ? '<span class="pill on" title="' + esc(S.orchPillTip) + '"><span class="sw2"></span>' + esc(S.orchOn) + '</span>' : '<span class="pill" title="' + esc(S.orchPillTip) + '">' + esc(S.orchOff) + '</span>';
+    if (p.ledger) h += '<span class="pill">' + esc(S.openWorkers) + ' <b>' + p.ledger.open + ' / ' + p.ledger.max + '</b></span>';
+    h += '<span class="pill' + (waitingN ? ' alert' : '') + '">' + esc(S.waiting) + ' <b>' + waitingN + '</b></span>'
+      + '<span class="pill" title="' + esc(S.uncommittedTip) + '">' + esc(S.uncommitted) + ' <b>' + p.totals.uncommitted + '</b></span>'
+      + '<span class="pill" title="' + esc(String(S.commitsTip || '').replace('{0}', p.span)) + '">' + esc(S.recentCommits) + ' <b>' + p.totals.commits + '</b></span>'
+      + '<div class="btns"><button data-act="add">' + esc(S.addSessions) + '</button><button data-act="planTeam" title="' + esc(S.planTip) + '">' + esc(S.plan) + '</button><button data-act="copyBoard">' + esc(S.copyBoard) + '</button><button data-act="refresh">' + esc(S.refresh) + '</button></div></div>';
+    if (p.ledger) {
+      const c = p.ledger.counts;
+      h += '<div class="counts" title="' + esc(S.orchTip) + '"><span>' + esc(S.givenTasks) + '</span><span class="k">' + mk('doing') + esc(S.tdoing) + ' ' + c.doing + '</span><span class="k">' + mk('blocked') + esc(S.tblocked) + ' ' + c.blocked + '</span><span class="k">' + mk('done') + esc(S.doneToday) + ' ' + c.doneToday + '</span></div>';
+    }
+    if (p.members.length > 1) {
+      h += '<div class="filters"><span class="chip' + (flt ? '' : ' sel') + '" data-flt="">' + esc(S.all) + '</span>'
+        + p.members.map((r) => '<span class="chip c' + (r.color >= 0 ? r.color : '') + (flt === r.sid ? ' sel' : '') + '" data-flt="' + esc(r.sid) + '" title="' + esc(r.title) + '"><span class="sw"></span>' + esc(r.title) + '</span>').join('')
+        + '<input class="q" id="q" type="search" placeholder="' + esc(S.findPh) + '" value="' + esc(q) + '"></div>';
+    }
+    h += '</header>';
+    if (!p.lead && p.members.length) h += '<div class="muted" style="margin:8px 0">' + esc(S.noLead) + '</div>';
+    // 시작하기: 손으로 꾸리는 그룹에서 세션·역할·메모가 갖춰질 때까지만(오케스트레이션 그룹은 대장이 역할을 정한다)
     const su = p.setup || {};
-    if (!su.members || su.roles < su.members || !su.memo) {
+    if (!p.orch && (!su.members || su.roles < su.members || !su.memo)) {
       const step = (done, text) => '<li class="' + (done ? 'done' : '') + '">' + (done ? '✓ ' : '') + esc(text) + '</li>';
       h += '<div class="setup"><b>' + esc(S.setupTitle) + '</b><ol>'
         + step(su.members > 0, String(S.setup1 || '').replace('{0}', su.members || 0))
         + step(su.members > 0 && su.roles >= su.members, String(S.setup2 || '').replace('{0}', su.roles || 0).replace('{1}', su.members || 0))
         + step(!!su.memo, S.setup3) + step(false, S.setup4) + '</ol><div class="muted">' + esc(S.setupPlan) + '</div></div>';
     }
-    // 1. 기다리는 것
-    h += foldHead('waiting', esc(S.waiting) + (p.waiting.length ? '<span class="count">' + p.waiting.length + '</span>' : ''));
-    if (!p.waiting.length) h += '<div class="muted">' + esc(S.noneWaiting) + '</div>';
-    for (const w of p.waiting) {
-      h += '<div class="wait"><span class="t">' + esc(w.title) + '</span>' + (w.role ? '<span class="role">' + esc(w.role) + '</span>' : '')
-        + '<span>' + esc(w.what) + '</span><span class="d" title="' + esc(w.detail) + '">' + esc(w.detail) + '</span><span class="muted">' + esc(w.since) + '</span>'
-        + '<button data-act="open" data-sid="' + esc(w.sid) + '">' + esc(S.open) + '</button></div>';
+    // 1. 나를 기다리는 것: 있을 때만 빨간 칸(없으면 머리의 숫자 0)
+    const waits = p.waiting.filter((w) => (!flt || w.sid === flt) && has(w.title, w.what, w.detail));
+    if (waits.length) {
+      h += '<div class="waitbox"><div class="wh">⚠ ' + esc(S.waiting) + ' · ' + waits.length + '</div>';
+      for (const w of waits) {
+        const c = (p.members.find((r) => r.sid === w.sid) || {}).color;
+        h += '<div class="wait"><span class="who' + (c >= 0 ? ' c' + c : '') + '" style="margin:0">' + esc(w.title) + '</span>'
+          + '<span class="one" title="' + esc(w.detail) + '">' + esc(w.what) + (w.detail ? ': <code>' + esc(w.detail) + '</code>' : '') + '</span><span class="muted">' + esc(w.since) + '</span>'
+          + '<button data-act="open" data-sid="' + esc(w.sid) + '">' + esc(S.open) + '</button></div>';
+      }
+      h += '</div>';
     }
-    h += '</div>';
     // 보드와 그룹 맞추기
     if (p.sync) {
       const bo = p.sync.boardOnly, go = p.sync.groupOnly;
@@ -2603,75 +2848,103 @@ function boardHtml(webview) {
     if (p.deployMoved) h += '<div class="warnbox"><b>⚠ ' + esc(String(S.deployMoved || '').replace('{0}', p.deployMoved.from).replace('{1}', p.deployMoved.to)) + '</b> <button data-act="ackDeploy">' + esc(S.deployAck) + '</button></div>';
     // 보드 표를 못 읽음: 꼬리표가 손으로 정한 역할로 돌아가 있다
     if (p.tableMissing) h += '<div class="warnbox"><b>⚠ ' + esc(S.tableMissing) + '</b> <button data-act="copyTableFix">' + esc(S.copyTableFix) + '</button></div>';
-    // 2. 세션 현황
-    h += foldHead('sessions', esc(S.sessions) + '<span class="count">' + p.members.length + '</span>');
+    // 2. 세션 카드: 이름·역할·모델 / 상태·지금 하는 일 / 숫자·단추
+    const busyN = p.members.filter((r) => r.state === 'busy').length;
+    h += foldHead('sessions', esc(S.sessions) + '<span class="count">' + p.members.length + '</span>' + (busyN ? '<span class="sub2">' + esc(String(S.busyN || '').replace('{0}', busyN)) + '</span>' : ''));
+    const cards = p.members.filter((r) => (!flt || r.sid === flt) && has(r.title, r.role, r.now));
     if (!p.members.length) h += '<div class="muted">' + esc(S.empty) + '</div>';
+    else if (!cards.length) h += '<div class="empty">' + esc(S.noMatch) + '</div>';
     else {
-      h += '<table><thead><tr><th>' + esc(S.role) + '</th><th>' + esc(S.session) + '</th><th>' + esc(S.state) + '</th><th>' + esc(S.now) + '</th><th class="num">' + esc(S.changed) + '</th><th class="num">' + esc(S.uncommitted) + '</th><th class="num">' + esc(S.commits) + '</th><th>' + esc(S.last) + '</th><th></th></tr></thead><tbody>';
-      for (const r of p.members) {
+      h += '<div class="grid">';
+      for (const r of cards) {
         const tip = r.folder ? String(S.otherFolder || '').replace('{0}', r.folder) : S.open;
-        h += '<tr class="sess">'
-          + '<td>' + (r.lead ? '<span class="leadtag" title="' + esc(S.leadTip) + '">' + crown + esc(S.leadName) + '</span> ' : '')
-          + (r.lead && !r.role ? '' : '<span class="role' + (r.role ? '' : ' none') + (r.roleFromBoard ? ' board' : '') + '" data-act="role" data-sid="' + esc(r.sid) + '" title="' + esc(r.roleFromBoard ? S.roleFromBoard : S.setRole) + '">' + esc(r.role || '+') + '</span>') + '</td>'
-          + '<td><span class="sw c' + (r.color >= 0 ? r.color : '') + '"></span><span class="title' + (r.canOpen ? '' : ' other') + '"' + (r.canOpen ? ' data-act="open" data-sid="' + esc(r.sid) + '"' : '') + ' title="' + esc(tip) + '">' + esc(r.title) + '</span>' + (r.folder ? ' <span class="muted">· ' + esc(r.folder) + '</span>' : '') + '</td>'
-          + '<td><span class="dot ' + esc(r.state) + '"></span>' + esc(r.stateLabel) + '</td>'
-          + '<td class="now ' + esc(r.state) + '">' + esc(r.now || '') + '</td>'
-          + '<td class="num">' + (r.files ? r.files + ' <span class="a">+' + r.add + '</span> <span class="r">−' + r.del + '</span>' : '') + '</td>'
-          + '<td class="num">' + (r.uncommitted && r.uncommitted.length ? '<span class="unc" title="' + esc(r.uncommitted.join('\\n')) + '">' + r.uncommitted.length + '</span>' : '') + '</td>'
-          + '<td class="num">' + (r.commits || '') + '</td>'
-          + '<td class="muted" style="white-space:nowrap">' + esc(r.last || '') + '</td>'
-          + '<td style="white-space:nowrap">' + (r.missing ? '' : '<button class="link" data-act="brief" data-sid="' + esc(r.sid) + '" title="' + esc(S.roleNoteTip) + '">' + esc(S.roleNote) + '</button>')
-          + '<button class="link" data-act="remove" data-sid="' + esc(r.sid) + '" title="' + esc(S.remove) + '">✕</button></td></tr>';
+        const roleEl = r.lead && !r.role ? '' : '<span class="role' + (r.role ? '' : ' none') + (r.roleFromBoard ? ' board' : '') + '" data-act="role" data-sid="' + esc(r.sid) + '" title="' + esc(r.roleFromBoard ? S.roleFromBoard : S.setRole) + '">' + esc(r.role || '+') + '</span>';
+        const unc = r.uncommitted && r.uncommitted.length ? ' · ' + esc(S.uncommittedShort) + ' <b class="unc" title="' + esc(r.uncommitted.join('\\n')) + '">' + r.uncommitted.length + '</b>' : '';
+        const nums = r.files ? esc(S.filesShort) + ' <b>' + r.files + '</b> <span class="a">+' + r.add + '</span> <span class="r">−' + r.del + '</span>' + unc + (r.commits ? ' · ' + esc(S.commits) + ' <b>' + r.commits + '</b>' : '') : esc(S.noFiles) + unc;
+        h += '<div class="card c' + (r.color >= 0 ? r.color : '') + (r.lead ? ' lead' : '') + (r.state === 'off' || r.state === 'gone' ? ' offw' : '') + '"' + (r.lead ? ' title="' + esc(S.leadCard) + '"' : '') + '>'
+          + '<div class="l">' + (r.lead ? '<span class="crown">' + crown + '</span>' : '')
+          + '<span class="title' + (r.canOpen ? '' : ' other') + '"' + (r.canOpen ? ' data-act="open" data-sid="' + esc(r.sid) + '"' : '') + ' title="' + esc(r.title + '\\n' + tip) + '">' + esc(r.title) + '</span>'
+          + (r.lead ? '<span class="leadtag" title="' + esc(S.leadTip) + '">' + esc(S.leadName) + '</span>' : '') + roleEl + '</div>'
+          + '<div class="l"><span class="st ' + esc(r.state) + '"><span class="dot ' + esc(r.state) + '"></span>' + esc(r.stateLabel) + '</span><span class="now" title="' + esc(r.now || r.last || '') + '">' + (r.now ? '· ' + esc(r.now) : esc(r.last ? '· ' + r.last : '')) + '</span>'
+          + '<span class="rt">' + esc([r.model, r.ctx].filter(Boolean).join(' · ')) + '</span></div>'
+          + '<div class="l"><span class="nums">' + nums + (r.folder ? ' · ' + esc(r.folder) : '') + '</span><span class="acts">'
+          + (r.missing || r.lead ? '' : '<button class="link" data-act="brief" data-sid="' + esc(r.sid) + '" title="' + esc(S.roleNoteTip) + '">' + esc(S.roleNote) + '</button>')
+          + '<button class="link" data-act="remove" data-sid="' + esc(r.sid) + '" title="' + esc(S.remove) + '">✕</button></span></div></div>';
       }
-      h += '</tbody></table>';
+      h += '</div>';
     }
     h += '</div>';
-    // 3. 세션 기록으로 설명되지 않는 커밋 전 변경
+    // 세션 기록으로 설명되지 않는 커밋 전 변경
     if (p.unknown.length) {
       h += '<div class="warnbox" title="' + esc(S.unknownTip) + '"><b>⚠ ' + esc(String(S.unknownTitle || '').replace('{0}', p.span)) + ' · ' + (p.unknown.length + p.unknownMore) + '</b>'
         + '<ul class="paths" data-scroll="paths">' + p.unknown.map((f) => '<li><code title="' + esc(f) + '">' + esc(rel(f)) + '</code></li>').join('') + '</ul></div>';
     }
-    // 3-1. 대장 장부(오케스트레이션이 켜진 그룹만)
+    // 3. 작업 목록(연결한 JSON 파일을 읽기만): 하는 중·기다림은 펼쳐 두고, 할 일·끝난 일은 접는다
+    const T = p.tasks || { file: '' };
+    const tc = T.counts;
+    h += foldHead('tasks', esc(S.tasksTitle) + (tc ? '<span class="count">' + (tc.doing + tc.wait + tc.todo) + '</span>' : '') + (T.title ? '<span class="sub2">' + esc(T.title) + '</span>' : ''), S.tasksTip);
+    if (!T.file) h += '<div class="muted">' + esc(S.tasksNone) + '</div><div class="bar"><button data-act="linkTasks">' + esc(S.linkTasks) + '</button></div>';
+    else {
+      h += '<div class="bar"><button data-act="openTasks">' + esc(S.openMemo) + '</button><button data-act="linkTasks">' + esc(S.linkTasks) + '</button><button data-act="unlinkTasks">' + esc(S.unlinkMemo) + '</button><span class="muted" title="' + esc(T.file) + '">' + esc(T.shown || T.file) + (T.last ? ' · ' + esc(String(S.tasksLast || '').replace('{0}', T.last).replace('{1}', T.lastAgo || '')) : '') + '</span></div>';
+      if (T.error) h += '<div class="warnbox">' + esc(T.error) + '</div>';
+      else {
+        if (T.stale) {
+          h += '<div class="stale"><span>⚠ ' + esc(String(S.tasksStale || '').replace('{0}', T.staleHours).replace('{1}', T.last).replace('{2}', (T.staleBy || []).join(', '))) + '</span>'
+            + (p.lead && p.lead.canOpen ? '<button data-act="open" data-sid="' + esc(p.lead.sid) + '">' + esc(S.openLead) + '</button>' : '') + '</div>';
+        }
+        if (T.note) h += '<div class="muted one" title="' + esc(T.note) + '" style="font-size:12px">' + esc(T.note) + '</div>';
+        if (tc) h += '<div class="counts"><span class="k">' + mk('doing') + esc(S.tdoing) + ' ' + tc.doing + '</span><span class="k">' + mk('wait') + esc(S.twait) + ' ' + tc.wait + '</span><span class="k">' + mk('todo') + esc(S.ttodo) + ' ' + tc.todo + '</span><span class="k">' + mk('done') + esc(S.tdone) + ' ' + tc.done + '</span></div>';
+        const items = (T.items || []).filter((it) => whoOk(it.who) && has(it.title, it.note, it.who));
+        const row = (it) => '<div class="item ' + esc(it.status) + '">' + mk(it.status) + '<div style="min-width:0"><div class="ttl">' + esc(it.title) + whoChip(it.who) + '</div>'
+          + (it.note ? '<div class="sub one" title="' + esc(it.note) + '">' + esc(it.note) + '</div>' : '') + '</div><span class="tn">' + esc(it.at) + '</span></div>';
+        const now = items.filter((it) => it.status === 'doing' || it.status === 'wait');
+        const later = items.filter((it) => it.status === 'todo');
+        const done = items.filter((it) => it.status === 'done');
+        if (!items.length) h += '<div class="empty">' + esc((T.items || []).length ? S.noMatch : S.tasksEmpty) + '</div>';
+        h += now.map(row).join('');
+        const det = (key, label, list) => (list.length ? '<details class="more" data-det="' + key + '"' + (openDet.has(key) || q ? ' open' : '') + '><summary>' + esc(label) + ' ' + list.length + '</summary>' + list.map(row).join('') + '</details>' : '');
+        h += det('todo', S.tasksLater, later) + det('done', S.tasksDone, done);
+      }
+    }
+    h += '</div>';
+    // 3-1. 대장 장부(오케스트레이션이 켜진 그룹만): 일꾼과 맡긴 일
     if (p.ledger) {
       const L0 = p.ledger;
-      h += foldHead('orch', esc(S.orchTitle) + '<span class="count">' + L0.workers.filter((w) => !w.closed).length + '</span>', S.orchTip);
+      h += foldHead('orch', esc(S.orchTitle) + '<span class="count">' + L0.open + '</span>', S.orchTip);
       if (!L0.workers.length && !L0.tasks.length) h += '<div class="muted">' + esc(S.orchNone) + '</div>';
       else {
-        const hf = (f, shown) => (f ? '<span class="hf" data-act="openHandoff" data-path="' + esc(f) + '" title="' + esc(S.openFileTip + '\\n' + f) + '">' + esc(shown || f) + '</span>' : '');
-        h += '<table class="orcht"><thead><tr><th>' + esc(S.worker) + '</th><th>' + esc(S.role) + '</th><th>' + esc(S.modelCol) + '</th><th>' + esc(S.state) + '</th><th>' + esc(S.handoff) + '</th></tr></thead><tbody>';
-        for (const w of L0.workers) {
-          h += '<tr' + (w.closed ? ' class="closedw"' : '') + '><td>' + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : esc(w.name)) + '</td>'
-            + '<td>' + (w.role ? '<span class="role">' + esc(w.role) + '</span>' : '') + '</td><td>' + esc(w.model) + '</td><td>' + esc(w.state) + '</td><td>' + hf(w.handoff, w.handoffShown) + '</td></tr>';
-        }
-        h += '</tbody></table>';
-        if (L0.tasks.length) {
-          h += '<table class="orcht"><thead><tr><th class="num">#</th><th>' + esc(S.state) + '</th><th>' + esc(S.task) + '</th><th>' + esc(S.worker) + '</th><th>' + esc(S.result) + '</th><th>' + esc(S.handoff) + '</th><th></th></tr></thead><tbody>';
-          for (const t of L0.tasks) {
-            h += '<tr><td class="num">' + esc(t.n) + '</td><td><span class="tst ' + esc(t.status) + '">' + esc(S['t' + t.status] || t.status) + '</span></td><td>' + esc(t.title) + '</td><td>' + esc(t.who) + '</td><td>' + esc(t.result) + '</td><td>' + hf(t.handoff, t.handoffShown) + '</td><td class="muted" style="white-space:nowrap">' + esc(t.at) + '</td></tr>';
-          }
-          h += '</tbody></table>';
+        const hf = (f, shown) => (f ? '<span class="hf" data-act="openHandoff" data-path="' + esc(f) + '" title="' + esc(S.openFileTip + '\\n' + f) + '">' + esc(base(shown || f)) + '</span>' : '');
+        h += '<div class="wlist">' + L0.workers.filter((w) => whoOk(w.name)).map((w) => '<span class="wk' + (w.closed ? ' closedw' : '') + '">'
+          + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : '<b>' + esc(w.name) + '</b>')
+          + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '<span class="muted">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + '</span>' + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
+        for (const t of L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who))) {
+          h += '<div class="item ' + esc(t.status) + '">' + mk(t.status) + '<div style="min-width:0"><div class="ttl">' + esc(t.title) + whoChip(t.who) + '</div>'
+            + (t.result || t.handoff ? '<div class="sub">' + esc(t.result) + (t.handoff ? (t.result ? ' · ' : '') + esc(S.handoff) + ' ' + hf(t.handoff, t.handoffShown) : '') + '</div>' : '')
+            + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + '</span></div>';
         }
       }
       h += '</div>';
     }
     // 4. 내가 한 말
     h += foldHead('said', esc(S.said) + (p.saidTotal ? '<span class="count">' + p.saidTotal + '</span>' : ''), S.saidTip);
+    const saidList = p.said.filter((x) => (!flt || x.sids.includes(flt)) && has(x.text, x.titles.join(' '), x.replies.map((r) => r.reply).join(' ')));
     if (p.saidBusy && !p.said.length) h += '<div class="muted">' + esc(S.saidBusy) + '</div>';
     else if (!p.said.length) h += '<div class="muted">' + esc(S.saidNone) + '</div>';
     else {
-      h += '<div class="said">';
-      p.said.forEach((x, i) => {
+      if (!saidList.length) h += '<div class="empty">' + esc(S.noMatch) + '</div>';
+      else h += '<div class="said">';
+      saidList.forEach((x) => {
         const who = x.titles.join(', ');
         const many = x.replies.length > 1;
         const rep = x.replies.map((r) => (many ? '<b>' + esc(r.title) + ':</b> ' : '') + (r.reply ? esc(r.reply) : esc(S.noReply))).join('<br>');
         // 세션 이름을 누르면 그 세션을 연다(줄의 다른 곳을 누르면 펼치기). 여러 세션에 보낸 말은 이름마다 따로
         const names = x.titles.map((t, k) => '<span class="wl" data-act="open" data-sid="' + esc(x.sids[k]) + '" title="' + esc(S.openTip) + '"><span class="sw c' + (x.colors && x.colors[k] >= 0 ? x.colors[k] : '') + '"></span>' + esc(t) + '</span>').join(', ');
         const c0 = x.colors && x.colors[0] >= 0 ? ' c' + x.colors[0] : '';
-        h += '<div class="it' + c0 + (opened.has(x.ts + '|' + x.text) ? ' open' : '') + '" data-key="' + esc(x.ts + '|' + x.text) + '" title="' + esc(S.moreTip) + '"><span class="ts">' + esc(x.stamp) + '</span><span class="who" title="' + esc(who) + '">' + names + '</span>'
+        h += '<div class="it' + c0 + (opened.has(x.ts + '|' + x.text) ? ' open' : '') + '" data-key="' + esc(x.ts + '|' + x.text) + '" title="' + esc(S.moreTip) + '"><span class="ts">' + esc(x.stamp) + '</span><span class="who2" title="' + esc(who) + '">' + names + '</span>'
           + '<span class="txt">' + esc(x.text) + '</span>'
           + '<span class="rep">→ ' + rep + '</span></div>';
       });
-      h += '</div>';
+      if (saidList.length) h += '</div>';
       const from = p.saidPage * p.saidSize + 1;
       const to = Math.min(p.saidTotal, from + p.said.length - 1);
       h += '<div class="pager">'
@@ -2681,11 +2954,12 @@ function boardHtml(webview) {
         + '<button class="link" data-act="pageSetting">' + esc(String(S.perPage || '').replace('{0}', p.saidSize)) + '</button></div>';
     }
     h += '</div>';
-    // 5. 공유 메모
-    h += foldHead('memo', esc(S.memo) + (p.memo.name ? ' · <span style="text-transform:none;letter-spacing:0">' + esc(p.memo.name) + '</span>' : ''));
+    // 5. 공유 메모: "결정 대기" 절이 있으면 위에 빨간 칸으로, 그 아래 메모 전체
+    h += foldHead('memo', esc(S.memo) + (p.memo.name ? '<span class="sub2">' + esc(p.memo.name) + '</span>' : ''));
     if (!p.memo.file) h += '<div class="muted">' + esc(S.memoNone) + '</div><div class="bar"><button data-act="linkMemo">' + esc(S.linkMemo) + '</button><button data-act="newMemo">' + esc(S.newMemo) + '</button></div>';
     else {
-      h += '<div class="bar"><button data-act="openMemo">' + esc(S.openMemo) + '</button><button data-act="linkMemo">' + esc(S.linkMemo) + '</button><button data-act="unlinkMemo">' + esc(S.unlinkMemo) + '</button><span class="muted" style="align-self:center" title="' + esc(p.memo.file) + '">' + esc(p.memo.shown || p.memo.file) + '</span></div>';
+      h += '<div class="bar"><button data-act="openMemo">' + esc(S.openMemo) + '</button><button data-act="linkMemo">' + esc(S.linkMemo) + '</button><button data-act="unlinkMemo">' + esc(S.unlinkMemo) + '</button><span class="muted" title="' + esc(p.memo.file) + '">' + esc(p.memo.shown || p.memo.file) + '</span></div>';
+      if (p.memo.waitingHtml) h += '<div class="decide" data-scroll="decide"><div class="dh">' + esc(S.decideTitle) + '</div>' + p.memo.waitingHtml + '</div>';
       h += p.memo.error ? '<div class="muted">' + esc(p.memo.error) + '</div>' : '<div class="memo" data-scroll="memo">' + p.memo.html + '</div>';
     }
     h += '</div>';
@@ -2709,6 +2983,8 @@ function boardHtml(webview) {
   root.addEventListener('click', (e) => {
     const fold = e.target.closest('h2.fold');
     if (fold) { toggleFold(fold); return; }
+    const chip = e.target.closest('[data-flt]');
+    if (chip) { flt = flt === chip.dataset.flt ? '' : chip.dataset.flt; paint(); return; }
     const it = e.target.closest('.said .it');
     if (it && !e.target.closest('[data-act]')) {
       const k = it.dataset.key;
@@ -2721,6 +2997,9 @@ function boardHtml(webview) {
     e.preventDefault();
     vscode.postMessage({ type: el.dataset.act, sid: el.dataset.sid, dir: el.dataset.dir, path: el.dataset.path, i: el.dataset.i === undefined ? undefined : Number(el.dataset.i) });
   });
+  // 접어 둔 "할 일"·"끝난 일" 칸은 다시 그려도 연 채로 둔다
+  root.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.det) { if (d.open) openDet.add(d.dataset.det); else openDet.delete(d.dataset.det); } }, true);
+  root.addEventListener('input', (e) => { if (e.target && e.target.id === 'q') { q = e.target.value.trim(); paint(); } });
   window.addEventListener('message', (e) => { if (e.data && e.data.type === 'render') render(e.data.payload); });
   vscode.postMessage({ type: 'ready' });
 })();
@@ -5730,4 +6009,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
