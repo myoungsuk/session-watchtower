@@ -4362,6 +4362,12 @@ async function orchClose(id, req) {
   let tabClosed = false;
   if (tab) { try { tabClosed = await vscode.window.tabGroups.close(tab); } catch { tabClosed = false; } }
   orch.markClosed(req.leader, HOME, w.sid);
+  // 닫은 일꾼은 대장 그룹에서도 뺀다: "꺼짐" 카드가 쌓이지 않게. 인계 파일과 맡긴 일은 장부("일꾼과 할 일")에 남는다
+  updateGroups((gd) => {
+    const g = gd.groups.find((x) => leadOf(x) === req.leader);
+    if (!g || !g.members[w.sid]) return false;
+    delete g.members[w.sid];
+  });
   return orch.respond(id, HOME, { ok: true, tabClosed: !!tabClosed });
 }
 

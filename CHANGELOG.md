@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.51.3
+
+- **Closing a worker takes it out of the group.** `wt-orch close` now also removes the worker from the lead's group, so closed workers no longer pile up as *off* cards. The lead's task list keeps it, dimmed under *Workers and tasks* with its handoff file and tasks.
+
 ## 0.51.2
 
 - **No *Role note* button on worker cards.** A worker the lead opened with `wt-orch` (and has not closed) gets its role in the lead's first message, so the board no longer offers a role note for it. Sessions you put in the group yourself keep the button.

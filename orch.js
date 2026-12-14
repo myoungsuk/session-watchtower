@@ -300,7 +300,7 @@ Leader commands (run in the leader session):
   wt-orch assign "<worker>" "<task, one line>"     Write a task for a worker in the task list (status doing).
   wt-orch list                                     Workers (role, model, state, handoff file) and tasks.
   wt-orch close "<worker>" [--force] [--handoff <file> | --no-handoff]
-      Close the worker's tab. Refused while it is busy (unless --force) and while it has no handoff file
+      Close the worker's tab and take it out of the group (the task list keeps it). Refused while it is busy (unless --force) and while it has no handoff file
       (unless you give one or say --no-handoff). Its git worktree and branch are kept.
 Worker command (run in a worker session):
   wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>] [--handoff <file>]

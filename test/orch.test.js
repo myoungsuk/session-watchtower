@@ -168,9 +168,11 @@ test('close: 일하는 중이면 거절하고(--force 제외), 닫으면 탭을 
   assert.match(r.err, /does not exist/);
   const hf = path.join(home, '조사-인계.md');
   fs.writeFileSync(hf, '# 인계\n');
+  assert.ok(groups().find((g) => g.id === 'gtest').members[worker1], '닫기 전에는 대장 그룹에 있다');
   r = await run(['close', '조사 일꾼', '--handoff', hf], LEADER);
   assert.strictEqual(r.code, 0, r.err);
   assert.deepStrictEqual(closed, ['조사 일꾼']);
+  assert.ok(!groups().find((g) => g.id === 'gtest').members[worker1], '닫으면 대장 그룹에서도 빠진다');
   const w = orch.readLedger(LEADER, home).workers.find((x) => x.sid === worker1);
   assert.ok(w.closedAt > 0);
   r = await run(['list'], LEADER);
