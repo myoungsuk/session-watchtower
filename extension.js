@@ -2677,7 +2677,8 @@ function boardHtml(webview) {
   .role.plain { cursor: default; }
   .leadtag { display: inline-flex; align-items: center; font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 999px; font-weight: 600; color: var(--vscode-editor-background); background: var(--gold); white-space: nowrap; }
   .dot { display: inline-block; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
-  .dot.busy { border: 2px solid var(--run); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+  /* 도는 고리: 테두리 한 변을 투명하게 하는 방식은 투명한 변과 색 있는 변이 만나는 모서리가 비스듬히 잘려 고리 끝이 깨져 보였다. 원뿔 그라데이션을 고리 모양으로 오려 끝을 곧게 한다 */
+  .dot.busy, .mk.doing { background: conic-gradient(transparent 0 25%, var(--run) 25%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: spin 0.9s linear infinite; }
   .dot.waiting { border: 2px dashed var(--bad); }
   .dot.done { background: var(--ok); }
   .dot.idle { border: 1.5px solid var(--vscode-descriptionForeground); }
@@ -2696,11 +2697,10 @@ function boardHtml(webview) {
   .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
   .item .tn { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .mk { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
-  /* 작업 목록의 "진행 중"은 파일에 적힌 상태라 지금 움직인다는 뜻이 아니다. 도는 고리는 여러 개가 겹치면 끊긴 원처럼 보여서 고리 + 가운데 점으로 멈춰 둔다(지금 일하는 세션의 도는 점은 그대로) */
-  .mk.doing { border: 2px solid var(--run); background: radial-gradient(circle, var(--run) 0 2.5px, transparent 3px); }
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
   .mk.done::after { content: "✓"; }
-  .mk.wait, .mk.blocked { border: 2px solid var(--run); color: var(--run); }
+  /* "기다림" 표시는 위쪽 결정 대기 줄의 .wait(칸 나누기·위아래 여백)를 같이 받아 "!"가 고리 왼쪽 아래로 밀려 고리가 깨져 보였다. 그 값을 되돌린다 */
+  .mk.wait, .mk.blocked { border: 2px solid var(--run); color: var(--run); padding: 0; grid-template-columns: none; gap: 0; }
   .mk.wait::after, .mk.blocked::after { content: "!"; }
   .mk.failed { border: 2px solid var(--bad); color: var(--bad); }
   .mk.failed::after { content: "×"; }
@@ -3593,7 +3593,8 @@ function sessionsHtml(webview) {
   .sact { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
   .sact:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
   .dot { flex-shrink: 0; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; }
-  .dot.busy { border: 2px solid var(--vscode-charts-green); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+  /* 도는 고리: 보드와 같은 까닭으로 원뿔 그라데이션을 고리 모양으로 오린다(테두리 방식은 고리 끝이 깨져 보였다) */
+  .dot.busy { background: conic-gradient(transparent 0 25%, var(--vscode-charts-green) 25%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: spin 0.9s linear infinite; }
   .dot.waiting { background: var(--vscode-charts-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-charts-blue) 30%, transparent); }
   .dot.done { background: var(--vscode-charts-orange); }
   .dot.idle, .dot.alive { background: var(--vscode-descriptionForeground); opacity: 0.45; }
@@ -3670,7 +3671,7 @@ function sessionsHtml(webview) {
   .deep:hover, .deep:focus { background: var(--vscode-list-hoverBackground); outline: none; }
   .deep[hidden] { display: none; } /* display: block이 hidden 속성을 이기므로 따로 숨긴다(칸을 비워도 옛 글자로 남던 문제) */
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } .dot.busy { animation: none; border-top-color: var(--vscode-charts-green); } }
+  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } .dot.busy { animation: none; background: var(--vscode-charts-green); } }
 </style></head>
 <body>
 <div class="bar" id="topBar">

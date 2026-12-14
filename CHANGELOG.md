@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.51.9
+
+- **The *waiting* mark is a clean ring again.** Its "!" slid to the lower left and seemed to break the ring, because the mark also picked up the layout of the board's "decisions waiting" rows, which use the same class name.
+- **Spinners have clean ends.** Busy session dots and the task list's *doing* mark are now drawn as a cut-out arc instead of a ring with one transparent border, whose slanted corner joins made the ends look broken. The *doing* mark spins again, as before 0.51.7.
+
 ## 0.51.8
 
 - **One row per session on the board.** Session cards now span the full width, one session per row, with the name, the current activity and the changes in aligned columns, so "Running: ..." is no longer cut off after a few words. In a narrow board each card falls back to three lines.
