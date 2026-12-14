@@ -328,8 +328,8 @@ How a leader should work:
     the worker stopped without reporting: run "wt-orch list" and check it.
   - A worker that changes files should work in its own git worktree (tell it to use EnterWorktree).
   - A worker waiting for a permission prompt needs the user, not you: tell the user which tab.
-  - Workers cannot open workers. Leader and workers should use the same permission mode,
-    or messages between them may wait for approval.
+  - Workers cannot open workers. A new worker starts in your permission mode, so your messages
+    do not wait for approval there. If you switch mode later, open workers keep theirs.
 First message to a new worker (short: point to files, do not paste them):
   "You are a worker of <leader name>. Role: <role>.
    Goal: <why this work matters, one line>
@@ -360,7 +360,7 @@ async function main(argv, env, home, io) {
     if (why) return fail(why);
     const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role }, home);
     if (!r.ok) return fail(r.error || 'could not open the worker');
-    out(`Opened worker "${r.title}" (model ${r.model}${r.role ? ', role ' + r.role : ''}).`);
+    out(`Opened worker "${r.title}" (model ${r.model}${r.role ? ', role ' + r.role : ''}${r.mode ? ', permission mode ' + r.mode + ' like yours' : ''}).`);
     out(`Send it work with SendMessage to: ${r.name}   (set notify_when_idle: true)`);
     if (r.guide === false) out(`Note: ${r.cwd || 'the project folder'} has no CLAUDE.md, so the worker starts without a project guide. Before giving work, write a short one (what the project is, folders, build and test, where decisions are written; 30 to 60 lines) or name a guide file under "Read first" in your first message.`);
     return 0;

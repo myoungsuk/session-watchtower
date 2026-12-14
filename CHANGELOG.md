@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.0
+
+- **Workers open in the lead's permission mode.** A worker tab used to start in the panel's default mode (Manual unless `claudeCode.initialPermissionMode` says otherwise), so a lead in Auto or Bypass sent messages that waited for approval in the worker tab. `wt-orch open` now gives the new session the mode the lead's tab is in (or, if the panel has not saved one, the last mode in the lead's conversation) and says so in its output. Plan mode is not copied, since a worker in Plan mode cannot do the work. Bypass still needs `claudeCode.allowDangerouslySkipPermissions`; without it the panel starts the worker in Manual. Changing the lead's mode later does not change open workers.
+
 ## 0.51.9
 
 - **The *waiting* mark is a clean ring again.** Its "!" slid to the lower left and seemed to break the ring, because the mark also picked up the layout of the board's "decisions waiting" rows, which use the same class name.

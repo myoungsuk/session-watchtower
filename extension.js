@@ -4321,6 +4321,44 @@ function workspaceRootOf(cwd) {
   return hits.sort((a, b) => b.length - a.length)[0] || cwd;
 }
 
+// 일꾼은 대장과 같은 권한 모드로 연다: 모드가 다르면 대장이 보낸 메시지가 일꾼 탭에서 사용자 승인을 기다리며 멈춘다.
+// Claude Code 패널은 세션을 열 때 globalStorage/anthropic.claude-code/session-permission-modes/<세션 ID>.json의 모드를 쓰고,
+// 그 파일이 없으면 설정 claudeCode.initialPermissionMode(없으면 수동)로 연다(Claude Code 2.1.346에서 확인).
+// 그래서 대장의 그 파일(없으면 대장 기록의 마지막 permissionMode)을 읽어 새 일꾼의 파일을 만든다.
+// 계획 모드는 일꾼이 일을 못 하므로 따르지 않는다. 바이패스는 패널이 설정(allowDangerouslySkipPermissions)으로 다시 거른다
+const FOLLOW_MODES = new Set(['default', 'acceptEdits', 'auto', 'bypassPermissions', 'dontAsk']);
+function claudeModesDir() {
+  return ctx ? path.join(path.dirname(ctx.globalStorageUri.fsPath), 'anthropic.claude-code', 'session-permission-modes') : '';
+}
+function leaderPermissionMode(leader) {
+  const dir = claudeModesDir();
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, leader + '.json'), 'utf8')).mode;
+    if (m) return String(m);
+  } catch { /* 패널이 모드를 적어 두지 않은 세션 */ }
+  const f = findSessionLog(leader);
+  if (!f) return '';
+  try {
+    const fd = fs.openSync(f, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, 512 * 1024));
+      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      const all = [...buf.toString('utf8').matchAll(/"permissionMode":"([A-Za-z]+)"/g)];
+      return all.length ? all[all.length - 1][1] : '';
+    } finally { fs.closeSync(fd); }
+  } catch { return ''; }
+}
+function copyLeaderMode(leader, worker) {
+  const mode = leaderPermissionMode(leader);
+  const dir = claudeModesDir();
+  if (!FOLLOW_MODES.has(mode) || !dir || !fs.existsSync(dir)) return '';
+  try {
+    fs.writeFileSync(path.join(dir, worker + '.json'), JSON.stringify({ mode, updatedAt: Date.now() }));
+    return mode;
+  } catch { return ''; }
+}
+
 async function orchOpen(id, req, leaderLive) {
   const c = orchCfg();
   const title = orch.oneLine(req.title, orch.TITLE_MAX);
@@ -4333,6 +4371,7 @@ async function orchOpen(id, req, leaderLive) {
   if (made.error) { orch.dropReservation(req.leader, HOME, id); return orch.respond(id, HOME, { ok: false, error: made.error }); }
   const leaderTitle = (sessionBySid(req.leader) || {}).title || leaderLive.name;
   joinLeaderGroup(req.leader, leaderTitle, made.sid, role);
+  const mode = copyLeaderMode(req.leader, made.sid);
   requestScan(true);
   await openClaudeSession(made.sid);
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
@@ -4346,7 +4385,7 @@ async function orchOpen(id, req, leaderLive) {
   orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, role, model: req.model, cwd, leaderName: leaderLive.name }, id);
   // 새 일꾼은 CLAUDE.md와 대장의 첫 메시지만 안다. 프로젝트 안내(CLAUDE.md)가 없으면 대장에게 알린다
   const guide = ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')].some((f) => { try { return fs.statSync(path.join(cwd, f)).isFile(); } catch { return false; } });
-  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd });
+  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd, mode });
 }
 
 // 일꾼 역할 바꾸기: 장부와 그룹(대장 그룹에 있는 그 일꾼만)을 같이 바꾼다

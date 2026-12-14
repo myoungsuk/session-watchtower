@@ -83,11 +83,17 @@ async function run(args, sid) {
 }
 const groups = () => JSON.parse(fs.readFileSync(path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json'), 'utf8')).groups;
 
+const modesDir = path.join(path.dirname(stub.context.globalStorageUri.fsPath), 'anthropic.claude-code', 'session-permission-modes');
+const modeOf = (sid) => { try { return JSON.parse(fs.readFileSync(path.join(modesDir, sid + '.json'), 'utf8')).mode; } catch { return ''; } };
 let worker1 = '';
 test('대장이 open하면 그 모델로 세션을 만들어 탭으로 열고, 대장 그룹에 넣고, 장부에 적고, SendMessage 주소를 알려 준다', async () => {
+  // 대장 탭의 권한 모드(Claude Code 패널이 세션마다 적어 두는 파일)를 새 일꾼도 쓴다
+  fs.mkdirSync(modesDir, { recursive: true });
+  fs.writeFileSync(path.join(modesDir, LEADER + '.json'), JSON.stringify({ mode: 'auto', updatedAt: 1 }));
   const r = await run(['open', '--model', 'sonnet', '--title', '조사 일꾼'], LEADER);
   assert.strictEqual(r.code, 0, r.err);
-  assert.match(r.out, /Opened worker "조사 일꾼" \(model sonnet\)/);
+  assert.match(r.out, /Opened worker "조사 일꾼" \(model sonnet, permission mode auto like yours\)/);
+  assert.strictEqual(modeOf(orch.readLedger(LEADER, home).workers[0].sid), 'auto', '일꾼 탭도 대장과 같은 모드로 열린다');
   assert.match(r.out, /SendMessage to: 조사 일꾼/);
   const d = orch.readLedger(LEADER, home);
   assert.strictEqual(d.workers.length, 1);
@@ -137,7 +143,17 @@ test('일꾼은 일꾼을 열지 못하고, 같은 이름·잘못된 모델은 �
 });
 
 test('대장마다 3개까지만 연다. 다른 대장의 장부는 따로다', async () => {
-  for (const t of ['검토 일꾼', '구현 일꾼']) assert.strictEqual((await run(['open', '--model', 'opus', '--title', t], LEADER)).code, 0);
+  // 패널이 적어 둔 모드가 없으면 대장 기록의 마지막 모드를 따른다. 계획 모드는 따르지 않는다(일꾼이 일을 못 한다)
+  fs.rmSync(path.join(modesDir, LEADER + '.json'));
+  const leaderLog = path.join(projDir, LEADER + '.jsonl');
+  const said = (mode) => fs.appendFileSync(leaderLog, JSON.stringify({ type: 'user', sessionId: LEADER, cwd: project, permissionMode: mode, message: { role: 'user', content: 'x' } }) + '\n');
+  said('acceptEdits');
+  assert.strictEqual((await run(['open', '--model', 'opus', '--title', '검토 일꾼'], LEADER)).code, 0);
+  said('plan');
+  assert.strictEqual((await run(['open', '--model', 'opus', '--title', '구현 일꾼'], LEADER)).code, 0);
+  const ws = orch.readLedger(LEADER, home).workers;
+  assert.strictEqual(modeOf(ws.find((w) => w.title === '검토 일꾼').sid), 'acceptEdits');
+  assert.strictEqual(modeOf(ws.find((w) => w.title === '구현 일꾼').sid), '', '계획 모드는 따르지 않아 패널 기본값으로 열린다');
   const r = await run(['open', '--model', 'opus', '--title', '넷째'], LEADER);
   assert.strictEqual(r.code, 1);
   assert.match(r.err, /already has 3 open workers/);
