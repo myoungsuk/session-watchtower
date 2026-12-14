@@ -2,7 +2,7 @@
   "name": "session-watchtower",
   "displayName": "Session Watchtower for Claude Code",
   "description": "%description%",
-  "version": "0.46.0",
+  "version": "0.47.0",
   "scripts": {
     "test": "node --test --test-timeout=180000 test/*.test.js",
     "shot": "bash tools/screenshot/run.sh"
@@ -93,6 +93,11 @@
       {
         "command": "claudeSessionChanges.pickNewSessionTool",
         "title": "%command.pickNewSessionTool%",
+        "category": "Session Watchtower"
+      },
+      {
+        "command": "claudeSessionChanges.newSessionWithModel",
+        "title": "%command.newSessionWithModel%",
         "category": "Session Watchtower"
       },
       {
@@ -338,6 +343,11 @@
           "command": "claudeSessionChanges.refresh",
           "when": "view == claudeSessionChanges.sessions",
           "group": "navigation@1"
+        },
+        {
+          "command": "claudeSessionChanges.newSessionWithModel",
+          "when": "view == claudeSessionChanges.sessions",
+          "group": "z_settings@0"
         },
         {
           "command": "claudeSessionChanges.pickNewSessionTool",

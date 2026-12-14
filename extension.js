@@ -2943,7 +2943,7 @@ function contextGauge(c) {
 
 function sessionsPayload() {
   const strings = {
-    showChanges: L('Show changed files'), review: L('Review all changes'), newSession: L('New session'), active: L('Open'),
+    showChanges: L('Show changed files'), review: L('Review all changes'), newSession: L('New session'), newModelTip: L('New Claude Code session with a model you pick'), active: L('Open'),
     newSessionTip: cfg().newSessionTool === 'codex' ? L('New Codex chat (to switch to Claude Code: … menu at the top of this view)') : L('New Claude Code session (to switch to Codex: … menu at the top of this view)'),
     // "열린 세션" = 지금 프로세스가 떠 있는 세션(작업 중·기다림·쉼). 작업 중인 것만 세는 숫자가 아니다
     // 숫자는 화면 쪽에서 채운다 → 자리표시자를 그대로 넘겨 번역 함수가 건드리지 않게 한다
@@ -3046,6 +3046,7 @@ class SessionsWebview {
       else if (m.type === 'open' && typeof m.sid === 'string') openClaudeSession(m.sid);
       else if (m.type === 'reveal' && typeof m.sid === 'string') revealSession(m.sid);
       else if (m.type === 'new') newSession();
+      else if (m.type === 'newModel') newClaudeSessionWithModel();
       else if (m.type === 'overlap' && typeof m.sid === 'string') showOverlaps(m.sid);
       else if (m.type === 'review' && typeof m.sid === 'string') openSessionChanges(m.sid);
       else if (m.type === 'archive' && typeof m.sid === 'string') setArchived(m.sid, true);
@@ -3225,6 +3226,7 @@ function sessionsHtml(webview) {
   .btn:hover { background: var(--vscode-toolbar-hoverBackground); }
   .btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .btn.new { font-weight: 600; }
+  .bar .btn.newModel { padding: 0 3px; margin-left: -4px; }
   .btn.on { background: var(--vscode-inputOption-activeBackground, rgba(0, 120, 212, 0.3)); color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground)); }
   .btn svg { flex-shrink: 0; }
   .spacer { flex: 1; }
@@ -3241,6 +3243,7 @@ function sessionsHtml(webview) {
 <body>
 <div class="bar" id="topBar">
   <button class="btn new" id="btnNew"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span id="lblNew"></span></button>
+  <button class="btn newModel" id="btnNewModel"><svg width="10" height="14" viewBox="0 0 10 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2 6.5 3 3 3-3"/></svg></button>
   <span class="spacer"></span>
   <button class="btn" id="btnActive" aria-pressed="false"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M9.5 1 3 9h4.2L6.5 15 13 7H8.8z"/></svg><span id="lblActive"></span></button>
   <button class="btn" id="btnSearch"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></button>
@@ -3275,6 +3278,8 @@ function sessionsHtml(webview) {
   if (saved.searchOpen) box.classList.add('show');
   const save = () => vscode.setState(saved);
   btnNew.addEventListener('click', () => vscode.postMessage({ type: 'new' }));
+  const btnNewModel = document.getElementById('btnNewModel');
+  btnNewModel.addEventListener('click', () => vscode.postMessage({ type: 'newModel' }));
   btnActive.addEventListener('click', () => { saved.active = !saved.active; save(); if (last) render(last); });
   btnSearch.addEventListener('click', () => {
     saved.searchOpen = !box.classList.contains('show');
@@ -3382,6 +3387,8 @@ function sessionsHtml(webview) {
     if (p.phone) { btnBoardPc.title = strings.boardPc || ''; btnBoardPc.setAttribute('aria-label', strings.boardPc || ''); }
     document.getElementById('lblNew').textContent = strings.newSession || '';
     btnNew.title = strings.newSessionTip || strings.newSession || '';
+    btnNewModel.title = strings.newModelTip || '';
+    btnNewModel.setAttribute('aria-label', strings.newModelTip || '');
     requestAnimationFrame(fitBar); // "열린 세션 · N" 글자 등 이 그리기에서 바뀌는 것까지 다 들어간 뒤에 잰다
     btnSearch.title = strings.search || '';
     btnSearch.setAttribute('aria-label', strings.search || '');
@@ -3672,6 +3679,107 @@ async function newClaudeSession() {
       vscode.window.showWarningMessage(L('Could not open the Claude conversation: {0}', String((e && e.message) || e)));
     }
   }
+}
+
+// ---------- 모델을 골라 새 Claude 세션 ----------
+// Claude Code 패널의 새 대화는 늘 기본 모델(~/.claude/settings.json의 model)로 시작하고, 패널에서 /model로 바꾸면 기본값까지 바뀐다.
+// 그래서 claude -p --model <모델> --session-id <새 ID>로 첫 답 한 번을 받아 세션을 만들고(세션에 모델이 남는다), 그 세션을 패널에서 연다.
+// 패널은 이어 열 때 모델을 넘기지 않아 세션에 남은 모델로 계속 돈다(Claude Code 2.1.346에서 확인).
+// claude -p로 만든 세션은 기록에 entrypoint "sdk-cli"가 찍히고, Claude Code는 그런 세션을 목록에서 빼고 ID로도 열지 못한다(새 빈 대화가 열림).
+// 그래서 이 확장이 만든 세션에 한해 그 표시를 "cli"(터미널에서 시작한 세션)로 바꾼다. 다른 세션의 기록은 건드리지 않는다.
+const NEW_MODEL_PROMPT = 'This conversation was started by Session Watchtower to set its model. Reply with the single word: ready';
+const NEW_MODEL_TIMEOUT_MS = 180000;
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[0-9a-z]+\])?$/;
+
+function newModelChoices() {
+  let cur = '';
+  try { cur = String(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')).model || ''); } catch { /* 설정 파일 없음 */ }
+  const items = [
+    { label: 'Opus', v: 'opus' },
+    { label: 'Sonnet', v: 'sonnet' },
+    { label: 'Haiku', v: 'haiku' },
+    { label: 'Fable', v: 'fable' },
+  ].map((x) => ({ ...x, description: x.v + (cur && cur === x.v ? ' · ' + L('your default') : '') }));
+  items.push({ label: L('Other model ID…'), v: '' });
+  return items;
+}
+
+// 기록의 SDK 표시를 터미널 세션 표시로 바꾼다(새로 쓴 뒤 바꿔 넣기, 권한 그대로). 바꾼 수를 돌려준다
+function markSessionInteractive(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  const n = (text.match(/"entrypoint":"sdk-cli"/g) || []).length;
+  if (!n) return 0;
+  const out = text.replace(/"entrypoint":"sdk-cli"/g, '"entrypoint":"cli"');
+  const mode = fs.statSync(file).mode & 0o777;
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, out, { mode });
+  fs.renameSync(tmp, file);
+  return n;
+}
+
+function findSessionLog(sid) {
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  let dirs = [];
+  try { dirs = fs.readdirSync(root); } catch { return null; }
+  for (const d of dirs) {
+    const f = path.join(root, d, sid + '.jsonl');
+    if (fs.existsSync(f)) return f;
+  }
+  return null;
+}
+
+function runClaudeOnce(bin, args, cwd, input) {
+  return new Promise((resolve) => {
+    const win = process.platform === 'win32';
+    const child = execFile(bin, args, { cwd, timeout: NEW_MODEL_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: win && !/\.exe$/i.test(bin), env: cleanClaudeEnv() },
+      (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+    if (child.stdin) { child.stdin.on('error', () => { /* 일찍 끝난 프로그램 */ }); child.stdin.end(input); }
+  });
+}
+
+async function newClaudeSessionWithModel() {
+  const folder = mcpFolder();
+  if (!folder) return vscode.window.showInformationMessage(L('Open a folder first; the new session works in it.'));
+  const pick = await vscode.window.showQuickPick(newModelChoices(), { placeHolder: L('Model for the new Claude Code session (one short first reply is sent to set it)') });
+  if (!pick) return undefined;
+  let model = pick.v;
+  if (!model) {
+    const typed = await vscode.window.showInputBox({
+      prompt: L('Model ID or alias (for example claude-sonnet-5-5 or sonnet)'),
+      validateInput: (v) => (MODEL_ID_RE.test(String(v).trim()) ? undefined : L('Letters, digits, dot, dash and underscore only.')),
+    });
+    model = String(typed || '').trim();
+    if (!MODEL_ID_RE.test(model)) return undefined;
+  }
+  const hhmm = new Date().toTimeString().slice(0, 5);
+  const input = await vscode.window.showInputBox({ prompt: L('Name for the new session'), value: `${pick.v ? pick.label : model} · ${hhmm}`,
+    validateInput: (v) => (String(v).length > 200 ? L('The name is too long (200 characters at most).') : undefined) });
+  if (input === undefined) return undefined;
+  const title = String(input).replace(/\s+/g, ' ').trim();
+  const sid = crypto.randomUUID();
+  const bin = claudeBin();
+  const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
+  // 첫 답은 도구·MCP 서버 없이 받는다(빠르고 싸다). 이어 연 패널은 평소대로 도구와 MCP를 쓴다
+  const args = ['-p', '--model', model, '--session-id', sid, ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
+  const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting a {0} session…', pick.v ? pick.label : model) },
+    () => runClaudeOnce(bin, args, folder, NEW_MODEL_PROMPT));
+  const file = findSessionLog(sid);
+  if (r.err || !file) {
+    const why = r.err && r.err.code === 'ENOENT' ? L('Could not find the Claude Code program. Install the Claude Code extension, or put "claude" on PATH.')
+      : r.err && r.err.killed ? L('Claude Code did not answer within {0} seconds.', NEW_MODEL_TIMEOUT_MS / 1000)
+        : (r.stderr || r.stdout).trim().split('\n').filter(Boolean).slice(-1)[0] || L('no session log was written');
+    vscode.window.showWarningMessage(L('Could not start the session: {0}', String(why).slice(0, 300)));
+    return undefined;
+  }
+  try {
+    markSessionInteractive(file);
+    if (title) fs.appendFileSync(file, JSON.stringify({ type: 'custom-title', sessionId: sid, customTitle: title }) + '\n');
+  } catch (e) {
+    vscode.window.showWarningMessage(L('Could not start the session: {0}', String((e && e.message) || e)));
+    return undefined;
+  }
+  requestScan(true);
+  return openClaudeSession(sid);
 }
 
 // 사용자가 "변경 파일"을 눌러 불러온 세션: 세션 → 읽기 시작 시각. 보는 기간 밖이어도 그 세션의 마지막 작업 구간을 읽는다(이 창을 다시 불러올 때까지)
@@ -5229,6 +5337,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeSessionChanges.pickWindow', pickWindow),
     vscode.commands.registerCommand('claudeSessionChanges.pickArchiveAfter', pickArchiveAfter),
     vscode.commands.registerCommand('claudeSessionChanges.pickNewSessionTool', pickNewSessionTool),
+    vscode.commands.registerCommand('claudeSessionChanges.newSessionWithModel', () => newClaudeSessionWithModel()),
     vscode.commands.registerCommand('claudeSessionChanges.searchConversations', (q) => searchConversations(typeof q === 'string' ? q : '')),
     vscode.commands.registerCommand('claudeSessionChanges.renameSession', (arg) => renameSession(arg)),
     vscode.commands.registerCommand('claudeSessionChanges.createGroup', () => createGroup()),
