@@ -319,9 +319,13 @@ How a leader should work:
   - Give each worker a role that says its job (--role "search", "review", "admin app"...). Roles change with the work:
     use "wt-orch role". Never a deploy or release role: deploying and promoting stay with you, with the user's approval.
   - Keep or close: a worker re-reads its whole conversation with every reply, so short conversations are cheaper.
-    Keep a worker when the next work is on the same files or topic and comes soon (its context still helps).
-    Close it and open a new one when the topic changes, another model fits better, or its conversation is long.
+    One task per worker: when its task is done, close it. Keep it only for a small follow-up on the same
+    files that comes right away. Otherwise open a new worker and give it the handoff file. A worker that took
+    several tasks grows as long as one big session, and the saving is gone.
     Mechanical work (searching, listing, copying) -> sonnet. Implementation, writing tests and review -> opus.
+  - Do not wait inside your own conversation: no sleep or polling loops (each check re-reads all of it).
+    Run long jobs with run_in_background and wait for the completion notice, or give the job to a worker
+    and wait for its idle notice.
   - Before closing, make sure the worker wrote a handoff file (see below). Give that file to the next worker
     on the same topic under "Read first".
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
@@ -336,6 +340,8 @@ First message to a new worker (short: point to files, do not paste them):
    Task: <what to do>
    Done when: <how you and I know it is finished>
    Read first: <project guide>, <handoff file of the previous worker, if any>, <2 or 3 files>
+   Read only what you need: grep -n first, then read the lines around the hits. Do not read a whole
+   long file (over about 300 lines) or a whole log; each line you read is re-read with every reply.
    Already decided: <where decisions are written, or: none>
    Do not: deploy or promote, touch production data, edit files another worker owns (<which>). Ask me instead.
    When you finish: write a short handoff file (what you did and where, what is left, what you decided and why)

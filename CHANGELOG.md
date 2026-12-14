@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.2
+
+- **Leader guide: rules that keep workers short.** A check of one real run showed workers reused for several tasks grew to 250k-270k tokens, about as long as one big session, so orchestration saved little reading. `wt-orch help` now says: one task per worker, then close it and hand the handoff file to a new one; never wait in the lead's own conversation with sleep or polling loops (use background runs or the worker's idle notice); and the first message tells a worker to grep first and read only the lines around the hits.
+
 ## 0.52.1
 
 - **Clearer *waiting* mark.** Waiting and blocked tasks now show a filled orange circle with a drawn "!", like the filled *done* mark, instead of a thin ring whose small "!" looked smudged at 13px.
