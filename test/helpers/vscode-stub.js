@@ -64,6 +64,7 @@ function install({ extDir, language = 'en', workspace, config = {}, workspaceSch
       showTextDocument: async (u) => { calls.push(['show', String(u)]); },
       // state.answer(글, 단추들)로 알림 단추를 누른 것처럼 답할 수 있다
       showInformationMessage: async (m, ...b) => { calls.push(['info', m, b]); return state.answer ? state.answer(m, b) : undefined; },
+      setStatusBarMessage: (m) => { calls.push(['status', m]); return { dispose() {} }; },
       showInputBox: async (o) => { calls.push(['input', o]); return state.input === undefined ? undefined : typeof state.input === 'function' ? state.input(o) : state.input; },
       createTerminal: (o) => { const t = { opts: o, sent: [], shown: false, show() { this.shown = true; }, sendText(x) { this.sent.push(x); } }; calls.push(['terminal', t]); return t; },
       showWarningMessage: async (m, ...b) => { calls.push(['warn', m, b]); return state.answer ? state.answer(m, b) : undefined; },
@@ -124,6 +125,7 @@ function install({ extDir, language = 'en', workspace, config = {}, workspaceSch
     subscriptions: [],
     // 확장이 기억해 두는 값(접어 둔 칸 등): 같은 시험 파일 안에서는 남는다
     globalState: { store: {}, get(k, d) { return k in this.store ? this.store[k] : d; }, async update(k, v) { this.store[k] = v; } },
+    workspaceState: { store: {}, get(k, d) { return k in this.store ? this.store[k] : d; }, async update(k, v) { this.store[k] = v; } },
     globalStorageUri: { fsPath: fs.mkdtempSync(path.join(os.tmpdir(), 'swt-storage-')) },
     extension: { id: 'kms-labs.session-watchtower' },
     extensionPath: extDir,

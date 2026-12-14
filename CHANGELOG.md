@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.48.1
+
+- **Leader orchestration (off by default).** With `claudeSessionChanges.orchestration.enabled` on, a leader Claude Code session can open, reuse and close worker sessions by itself with the `wt-orch` command that Watchtower puts in `~/.claude/session-watchtower/bin/`. `wt-orch open --model <model> --title <name>` starts a conversation with that model, opens it as a tab in the window that has the leader's folder open (never a new window), adds it to the leader's group as a worker and to the leader's task list, and prints the name to use with Claude Code's `SendMessage`. Workers report with `wt-orch report done|failed|blocked`; `wt-orch list`, `assign` and `close` keep the task list. At most 3 open workers per leader, workers cannot open workers, and no worker is opened when the plan usage is at 90% or more (both settings). The people icon at the top of the Sessions view turns it on or off for one window (kept per folder, `settings.json` untouched); the setting is the default for the rest. A leader in a window where it is off is told so at once. See *Leader orchestration* in the README.
+
 ## 0.47.1
 
 - **Renaming a session that is open in a tab now renames the tab too.** Watchtower used to add the new name to the conversation log only. Claude Code keeps the name of an open conversation in memory, so its tab kept the old name. When the conversation is running and its tab is open in this window, the pencil button now brings that tab to the front and opens Claude Code's own *Rename Session Tab* box, so Claude Code changes the tab and the log itself (checked with Claude Code 2.1.346). If another tab ends up in front, two running conversations share the name, or Claude Code has no such command, Watchtower falls back to adding the name to the log as before.

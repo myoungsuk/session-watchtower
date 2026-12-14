@@ -2,7 +2,7 @@
   "name": "session-watchtower",
   "displayName": "Session Watchtower for Claude Code",
   "description": "%description%",
-  "version": "0.47.1",
+  "version": "0.48.1",
   "scripts": {
     "test": "node --test --test-timeout=180000 test/*.test.js",
     "shot": "bash tools/screenshot/run.sh"
@@ -65,6 +65,18 @@
         "title": "%command.refresh%",
         "category": "Session Watchtower",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "claudeSessionChanges.orchOn",
+        "title": "%command.orchOn%",
+        "category": "Session Watchtower",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "claudeSessionChanges.orchOff",
+        "title": "%command.orchOff%",
+        "category": "Session Watchtower",
+        "icon": "$(organization-filled)"
       },
       {
         "command": "claudeSessionChanges.showAliveOnly",
@@ -340,6 +352,16 @@
           "group": "z_settings"
         },
         {
+          "command": "claudeSessionChanges.orchOn",
+          "when": "view == claudeSessionChanges.sessions && !claudeSessionChanges.orchOn",
+          "group": "navigation@0"
+        },
+        {
+          "command": "claudeSessionChanges.orchOff",
+          "when": "view == claudeSessionChanges.sessions && claudeSessionChanges.orchOn",
+          "group": "navigation@0"
+        },
+        {
           "command": "claudeSessionChanges.refresh",
           "when": "view == claudeSessionChanges.sessions",
           "group": "navigation@1"
@@ -521,6 +543,25 @@
           "type": "boolean",
           "default": true,
           "description": "%config.usageStatusBar%"
+        },
+        "claudeSessionChanges.orchestration.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%config.orchestration.enabled%"
+        },
+        "claudeSessionChanges.orchestration.maxWorkers": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 3,
+          "description": "%config.orchestration.maxWorkers%"
+        },
+        "claudeSessionChanges.orchestration.usageLimitPercent": {
+          "type": "number",
+          "default": 90,
+          "minimum": 1,
+          "maximum": 100,
+          "description": "%config.orchestration.usageLimitPercent%"
         },
         "claudeSessionChanges.newSessionTool": {
           "type": "string",
@@ -715,6 +756,7 @@
     "worker.js",
     "mcp.js",
     "codexname.js",
+    "orch.js",
     "usage.js",
     "phoneboard.js",
     "boardhost.js",

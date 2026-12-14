@@ -14,6 +14,7 @@ const usage = require('./usage');
 const phoneboard = require('./phoneboard');
 const boardhost = require('./boardhost');
 const codexname = require('./codexname');
+const orch = require('./orch');
 
 // 화면 글자: 영어 원문 + l10n/bundle.l10n.ko.json(한국어). 날짜·시간 형식만 언어별로 직접 만든다.
 const L = (message, ...args) => vscode.l10n.t(message, ...args);
@@ -23,6 +24,7 @@ const VIEW = 'claudeSessionChanges.tree';
 const SESSIONS_VIEW = 'claudeSessionChanges.sessions';
 const CFG = 'claudeSessionChanges';
 const CTX_ALIVE = 'claudeSessionChanges.aliveOnly';
+const CTX_ORCH = 'claudeSessionChanges.orchOn'; // 이 창에서 대장이 일꾼을 열 수 있는지(세션 창 맨 위 단추)
 const DIFF_SCHEME = 'claude-session-changes';
 const ITEM_SCHEME = 'claude-session-changes-item';
 const HOME = os.homedir();
@@ -1525,6 +1527,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 공유 메모에 적습니다.' : '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 사용자에게 전해 달라고 합니다.');
     if (memo) r.push('일을 멈추거나 대화를 정리하기 전에 공유 메모의 "인계"에 넘길 내용을 짧게 적습니다.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
+    if (isLead && orchCfg().enabled) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
     if (isLead) {
       L1.push('', '역할 나누기 (대장이 스스로 합니다):', `- 팀 명단: ${rosterPath(groupId) || '(없음)'}`,
         '  Session Watchtower가 그룹에 세션이 들어오거나 빠질 때, 상태·역할이 바뀔 때마다 새로 쓰는 파일입니다. 보고를 받을 때와 새 일을 나눌 때마다 다시 읽습니다.');
@@ -1561,6 +1564,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Exchange work through the shared memo.' : 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Ask the user to pass things on.');
     if (memo) r.push('Before you stop or clear the conversation, write a short handoff under "Handoff" in the shared memo.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
+    if (isLead && orchCfg().enabled) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). First read \`${orchShimPath()} help\` once and follow it.`);
     if (isLead) {
       L1.push('', 'Handing out roles (the lead does this on its own):', `- Team roster: ${rosterPath(groupId) || '(none)'}`,
         '  Session Watchtower rewrites this file whenever a session joins or leaves the group, or a state or role changes. Re-read it whenever a report comes in and before handing out work.');
@@ -3772,6 +3776,30 @@ function runClaudeOnce(bin, args, cwd, input) {
   });
 }
 
+// claude -p로 모델을 정한 새 세션을 만들고 패널에서 열 수 있게 표시를 바꾼다. { sid } 또는 { error: 사람이 읽을 이유 }
+async function createModelSession(model, title, folder) {
+  const sid = crypto.randomUUID();
+  const bin = claudeBin();
+  const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
+  // 첫 답은 도구·MCP 서버 없이 받는다(빠르고 싸다). 이어 연 패널은 평소대로 도구와 MCP를 쓴다
+  const args = ['-p', '--model', model, '--session-id', sid, ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
+  const r = await runClaudeOnce(bin, args, folder, NEW_MODEL_PROMPT);
+  const file = findSessionLog(sid);
+  if (r.err || !file) {
+    const why = r.err && r.err.code === 'ENOENT' ? L('Could not find the Claude Code program. Install the Claude Code extension, or put "claude" on PATH.')
+      : r.err && r.err.killed ? L('Claude Code did not answer within {0} seconds.', NEW_MODEL_TIMEOUT_MS / 1000)
+        : (r.stderr || r.stdout).trim().split('\n').filter(Boolean).slice(-1)[0] || L('no session log was written');
+    return { error: String(why).slice(0, 300) };
+  }
+  try {
+    markSessionInteractive(file);
+    if (title) fs.appendFileSync(file, JSON.stringify({ type: 'custom-title', sessionId: sid, customTitle: title }) + '\n');
+  } catch (e) {
+    return { error: String((e && e.message) || e) };
+  }
+  return { sid };
+}
+
 async function newClaudeSessionWithModel() {
   const folder = mcpFolder();
   if (!folder) return vscode.window.showInformationMessage(L('Open a folder first; the new session works in it.'));
@@ -3791,30 +3819,172 @@ async function newClaudeSessionWithModel() {
     validateInput: (v) => (String(v).length > 200 ? L('The name is too long (200 characters at most).') : undefined) });
   if (input === undefined) return undefined;
   const title = String(input).replace(/\s+/g, ' ').trim();
-  const sid = crypto.randomUUID();
-  const bin = claudeBin();
-  const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
-  // 첫 답은 도구·MCP 서버 없이 받는다(빠르고 싸다). 이어 연 패널은 평소대로 도구와 MCP를 쓴다
-  const args = ['-p', '--model', model, '--session-id', sid, ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
-  const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting a {0} session…', pick.v ? pick.label : model) },
-    () => runClaudeOnce(bin, args, folder, NEW_MODEL_PROMPT));
-  const file = findSessionLog(sid);
-  if (r.err || !file) {
-    const why = r.err && r.err.code === 'ENOENT' ? L('Could not find the Claude Code program. Install the Claude Code extension, or put "claude" on PATH.')
-      : r.err && r.err.killed ? L('Claude Code did not answer within {0} seconds.', NEW_MODEL_TIMEOUT_MS / 1000)
-        : (r.stderr || r.stdout).trim().split('\n').filter(Boolean).slice(-1)[0] || L('no session log was written');
-    vscode.window.showWarningMessage(L('Could not start the session: {0}', String(why).slice(0, 300)));
+  const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting a {0} session…', pick.v ? pick.label : model) },
+    () => createModelSession(model, title, folder));
+  if (made.error) {
+    vscode.window.showWarningMessage(L('Could not start the session: {0}', made.error));
     return undefined;
   }
-  try {
-    markSessionInteractive(file);
-    if (title) fs.appendFileSync(file, JSON.stringify({ type: 'custom-title', sessionId: sid, customTitle: title }) + '\n');
-  } catch (e) {
-    vscode.window.showWarningMessage(L('Could not start the session: {0}', String((e && e.message) || e)));
-    return undefined;
-  }
+  const sid = made.sid;
   requestScan(true);
   return openClaudeSession(sid);
+}
+
+// ---------- 대장 오케스트레이션(wt-orch) ----------
+// 대장 Claude 세션이 wt-orch 명령(orch.js)으로 일꾼 세션을 열고 닫는다. 명령은 요청 파일을 쓰고, 이 창이 그 요청을 받아
+// 모델을 정한 새 세션을 만들어 이 창의 탭으로 열고, 대장의 그룹에 넣고, 장부(orch.js)에 적은 뒤 답 파일을 쓴다.
+// 대장의 작업 폴더가 열린 창만 받고(새 창을 열지 않는다), 한 창만 받는다(이름 바꾸기로 가져감). 설정 orchestration.enabled가 켜져 있어야 한다.
+// 지시·끝 보고·깨우기는 Claude Code의 SendMessage가 맡는다. 이 확장은 AI에게 글을 보내지 않는다.
+const ORCH_POLL_MS = 2000;
+const ORCH_OPEN_WAIT_MS = 30000; // 탭을 연 뒤 Claude Code가 그 세션을 띄울 때까지
+let orchTimer = null;
+let orchBusy = false;
+
+// 창마다 켜고 끈다: 세션 창 맨 위 단추로 고른 값(이 작업 폴더의 workspaceState)이 있으면 그것, 없으면 설정값(기본)
+function orchCfg() {
+  const c = vscode.workspace.getConfiguration('claudeSessionChanges');
+  const own = ctx && ctx.workspaceState ? ctx.workspaceState.get(CTX_ORCH) : undefined;
+  return {
+    enabled: typeof own === 'boolean' ? own : c.get('orchestration.enabled', false) === true,
+    maxWorkers: Math.max(1, Math.min(orch.MAX_WORKERS, Number(c.get('orchestration.maxWorkers', orch.MAX_WORKERS)) || orch.MAX_WORKERS)),
+    usageLimit: (() => { const v = Number(c.get('orchestration.usageLimitPercent', 90)); return isFinite(v) && v > 0 ? Math.min(100, v) : 90; })(),
+  };
+}
+
+const orchShimPath = () => path.join(HOME, '.claude', 'session-watchtower', 'bin', process.platform === 'win32' ? 'wt-orch.cmd' : 'wt-orch');
+
+// 명령을 부르기 쉽게 ~/.claude/session-watchtower/bin/wt-orch(Windows는 wt-orch.cmd)를 둔다. 이 판의 orch.js를 이 확장의 node로 돈다
+function installOrchShim() {
+  const dir = path.join(HOME, '.claude', 'session-watchtower', 'bin');
+  const script = path.join(__dirname, 'orch.js');
+  const node = process.execPath;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(dir, 'wt-orch.cmd'), `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" "${script}" %*\r\n`);
+    } else {
+      const q = (v) => "'" + String(v).replace(/'/g, "'\\''") + "'";
+      fs.writeFileSync(path.join(dir, 'wt-orch'), `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${q(node)} ${q(script)} "$@"\n`, { mode: 0o755 });
+      fs.chmodSync(path.join(dir, 'wt-orch'), 0o755);
+    }
+    return path.join(dir, process.platform === 'win32' ? 'wt-orch.cmd' : 'wt-orch');
+  } catch { return ''; }
+}
+
+// 꺼진 창도 요청 폴더를 본다: 이 창 폴더의 대장이 일꾼을 열려 하면 4분 기다리게 두지 않고 꺼져 있다고 바로 답한다(닫기는 꺼져도 받는다)
+function startOrchestration() {
+  if (orchTimer) { clearInterval(orchTimer); orchTimer = null; }
+  const on = orchCfg().enabled;
+  vscode.commands.executeCommand('setContext', CTX_ORCH, on);
+  if (on) installOrchShim();
+  orchTimer = setInterval(() => { takeOrchRequests(); }, ORCH_POLL_MS);
+}
+
+// 세션 창 맨 위 단추: 이 창(작업 폴더)만 켜고 끈다. settings.json은 쓰지 않는다(저장하면 창이 다시 시작될 수 있고 저장소에 .vscode가 생긴다)
+async function setOrchHere(on) {
+  await ctx.workspaceState.update(CTX_ORCH, on);
+  startOrchestration();
+  vscode.window.setStatusBarMessage(on ? L('Leader orchestration is on in this window.') : L('Leader orchestration is off in this window.'), 4000);
+}
+
+// 사용 한도가 설정값 이상이면 그 이유(새 일꾼을 열지 않는다). 모델별 한도는 그 모델 이름이 들어간 것만 본다
+function orchUsageBlock(model, limit) {
+  let u = null;
+  try { u = usage.readClaude(); } catch { u = null; }
+  if (!u || !Array.isArray(u.windows)) return '';
+  const m = String(model).toLowerCase();
+  const hit = u.windows.filter((w) => typeof w.percent === 'number' && w.percent >= limit
+    && (!w.scope || m.includes(String(w.scope).toLowerCase().split(/\s+/)[0])));
+  return hit.length ? L('The plan usage is at {0}% (limit for new workers: {1}%).', Math.round(Math.max(...hit.map((w) => w.percent))), limit) : '';
+}
+
+// 대장의 그룹(없으면 대장 이름으로 새로 만들고 대장 역할을 준다)에 일꾼을 넣는다
+function joinLeaderGroup(leader, leaderTitle, worker) {
+  const role = isKo() ? '일꾼' : 'Worker';
+  updateGroups((d) => {
+    let g = d.groups.find((x) => x.members[leader]);
+    if (!g) {
+      g = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: String(leaderTitle || 'Leader').slice(0, 60), memo: '', members: {}, lead: leader, at: Date.now() };
+      g.members[leader] = { role: isKo() ? '대장' : 'Lead', at: Date.now() };
+      d.groups.push(g);
+    }
+    for (const x of d.groups) delete x.members[worker];
+    g.members[worker] = { role, at: Date.now() };
+  });
+}
+
+function claudeTabOf(title) {
+  const tabs = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).flatMap((g) => g.tabs || []);
+  return tabs.find((t) => t && t.input && typeof t.input.viewType === 'string' && CLAUDE_PANEL_RE.test(t.input.viewType) && tabLabelMatches(title, t.label)) || null;
+}
+
+// 대장 작업 폴더를 품은 창 폴더(대장이 그 아래 worktree에 들어가 있어도 일꾼은 창 폴더에서 시작한다. 패널은 창 폴더의 대화만 이어 연다)
+function workspaceRootOf(cwd) {
+  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const c = norm(cwd);
+  const hits = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath).filter((r) => c === norm(r) || c.startsWith(norm(r) + path.sep));
+  return hits.sort((a, b) => b.length - a.length)[0] || cwd;
+}
+
+async function orchOpen(id, req, leaderLive) {
+  const c = orchCfg();
+  const title = orch.oneLine(req.title, orch.TITLE_MAX);
+  const why = orch.checkOpen(req, HOME, c.maxWorkers) || orchUsageBlock(req.model, c.usageLimit) || orch.reserveWorker(req.leader, HOME, id, title, c.maxWorkers);
+  if (why) return orch.respond(id, HOME, { ok: false, error: why });
+  const cwd = workspaceRootOf(leaderLive.cwd);
+  let made;
+  try { made = await createModelSession(req.model, title, cwd); } catch (e) { made = { error: String((e && e.message) || e) }; }
+  if (made.error) { orch.dropReservation(req.leader, HOME, id); return orch.respond(id, HOME, { ok: false, error: made.error }); }
+  const leaderTitle = (sessionBySid(req.leader) || {}).title || leaderLive.name;
+  joinLeaderGroup(req.leader, leaderTitle, made.sid);
+  requestScan(true);
+  await openClaudeSession(made.sid);
+  // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
+  let live = null;
+  for (const until = Date.now() + ORCH_OPEN_WAIT_MS; Date.now() < until;) {
+    live = orch.liveSessions(HOME).get(made.sid) || null;
+    if (live) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  const name = (live && live.name) || title;
+  orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, model: req.model, cwd, leaderName: leaderLive.name }, id);
+  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, model: req.model, running: !!live });
+}
+
+async function orchClose(id, req) {
+  const d = orch.readLedger(req.leader, HOME);
+  const w = d.workers.find((x) => x.sid === req.worker && !x.closedAt);
+  if (!w) return orch.respond(id, HOME, { ok: false, error: 'no such open worker' });
+  const s = sessionBySid(w.sid);
+  const tab = claudeTabOf((s && s.title) || w.title);
+  let tabClosed = false;
+  if (tab) { try { tabClosed = await vscode.window.tabGroups.close(tab); } catch { tabClosed = false; } }
+  orch.markClosed(req.leader, HOME, w.sid);
+  return orch.respond(id, HOME, { ok: true, tabClosed: !!tabClosed });
+}
+
+// 요청 받기: 대장 세션이 살아 있고 그 작업 폴더가 이 창에 열려 있을 때만 가져간다
+async function takeOrchRequests() {
+  if (orchBusy || !(vscode.workspace.workspaceFolders || []).length) return;
+  const on = orchCfg().enabled;
+  const items = orch.pendingRequests(HOME);
+  if (!items.length) return;
+  orchBusy = true;
+  try {
+    const live = orch.liveSessions(HOME);
+    for (const it of items) {
+      const leaderLive = live.get(String(it.req.leader || ''));
+      if (!leaderLive || !leaderLive.cwd || !inWorkspace({ cwd: leaderLive.cwd })) continue;
+      if (!orch.claimRequest(it)) continue;
+      try {
+        if (!on && it.req.op === 'open') orch.respond(it.id, HOME, { ok: false, error: L('Leader orchestration is off in this VS Code window. The user can turn it on with the button at the top of the Sessions view.') });
+        else if (it.req.op === 'open') await orchOpen(it.id, it.req, leaderLive);
+        else await orchClose(it.id, it.req);
+      } catch (e) {
+        try { orch.respond(it.id, HOME, { ok: false, error: String((e && e.message) || e).slice(0, 300) }); } catch { /* 답을 못 쓰면 명령이 기다리다 끝난다 */ }
+      }
+    }
+  } finally { orchBusy = false; }
 }
 
 // 사용자가 "변경 파일"을 눌러 불러온 세션: 세션 → 읽기 시작 시각. 보는 기간 밖이어도 그 세션의 마지막 작업 구간을 읽는다(이 창을 다시 불러올 때까지)
@@ -5373,6 +5543,8 @@ function activate(context) {
     vscode.commands.registerCommand('claudeSessionChanges.pickArchiveAfter', pickArchiveAfter),
     vscode.commands.registerCommand('claudeSessionChanges.pickNewSessionTool', pickNewSessionTool),
     vscode.commands.registerCommand('claudeSessionChanges.newSessionWithModel', () => newClaudeSessionWithModel()),
+    vscode.commands.registerCommand('claudeSessionChanges.orchOn', () => setOrchHere(true)),
+    vscode.commands.registerCommand('claudeSessionChanges.orchOff', () => setOrchHere(false)),
     vscode.commands.registerCommand('claudeSessionChanges.searchConversations', (q) => searchConversations(typeof q === 'string' ? q : '')),
     vscode.commands.registerCommand('claudeSessionChanges.renameSession', (arg) => renameSession(arg)),
     vscode.commands.registerCommand('claudeSessionChanges.createGroup', () => createGroup()),
@@ -5407,6 +5579,7 @@ function activate(context) {
         if (!same) boardHost.ensure(false).then(() => syncBuiltInBoard(true));
       }
       startTimer();
+      if (e.affectsConfiguration(CFG + '.orchestration')) startOrchestration();
       if (['lookbackHours', 'includeCodex', 'attentionMarkerDir', 'sessionListDays', 'archiveAfter'].some((k) => e.affectsConfiguration(CFG + '.' + k))) requestScan(true);
       else { rebuild(); updateStatusBar(); updateUsage(); }
     }),
@@ -5420,6 +5593,7 @@ function activate(context) {
   const takeSoon = setTimeout(takeOpenRequests, 1500); // 다른 창이 대화를 열어 달라며 이 창을 막 열었을 수 있다
   if (takeSoon.unref) takeSoon.unref();
   startTimer();
+  startOrchestration();
   updateUsage();
   if (treeView.visible) requestScan(true);
   else if (backgroundWanted() || cfg().statusBar || cfg().notifyWaiting) requestStatus();
@@ -5428,6 +5602,7 @@ function activate(context) {
 // 끌 때 읽은 결과를 한 번 저장하고 스레드를 닫는다
 function deactivate() {
   if (timer) clearInterval(timer);
+  if (orchTimer) { clearInterval(orchTimer); orchTimer = null; }
   removeWindowEntry();
   const boardDone = boardHost ? boardHost.stop() : Promise.resolve();
   if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
@@ -5446,4 +5621,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { takeOrchRequests: () => takeOrchRequests(), matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
