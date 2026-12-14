@@ -312,7 +312,10 @@ Before the first worker:
     a short one first (30 to 60 lines).
 
 How a leader should work:
-  - Split the work. Do small fixes yourself; give the rest to workers. At most ${MAX_WORKERS} open workers.
+  - Split the work. The point is to keep your own conversation short: every reply re-reads all of it,
+    so work done in a fresh worker costs far less than the same work done here.
+    Do yourself only fixes of a few tool calls. Give the rest to workers, even a big change that sits
+    in one file: write the design and the limits first, then hand it over. At most ${MAX_WORKERS} open workers.
   - Give each worker a role that says its job (--role "search", "review", "admin app"...). Roles change with the work:
     use "wt-orch role". Never a deploy or release role: deploying and promoting stay with you, with the user's approval.
   - Keep or close: a worker re-reads its whole conversation with every reply, so short conversations are cheaper.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.51.5
+
+- **The lead guide says why to hand work over.** `wt-orch help` now explains that a lead keeps its own conversation short because every reply re-reads it, does only fixes of a few tool calls itself, and hands over even a big change in one file after writing down the design and limits.
+
 ## 0.51.4
 
 - **Writing tests is opus work in the lead guide.** `wt-orch help` now says implementation, writing tests and review go to opus; only mechanical work (searching, listing, copying) goes to sonnet.
