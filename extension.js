@@ -2686,7 +2686,8 @@ function boardHtml(webview) {
   .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
   .item .tn { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .mk { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
-  .mk.doing { border: 2px solid var(--run); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+  /* 작업 목록의 "진행 중"은 파일에 적힌 상태라 지금 움직인다는 뜻이 아니다. 도는 고리는 여러 개가 겹치면 끊긴 원처럼 보여서 고리 + 가운데 점으로 멈춰 둔다(지금 일하는 세션의 도는 점은 그대로) */
+  .mk.doing { border: 2px solid var(--run); background: radial-gradient(circle, var(--run) 0 2.5px, transparent 3px); }
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
   .mk.done::after { content: "✓"; }
   .mk.wait, .mk.blocked { border: 2px solid var(--run); color: var(--run); }

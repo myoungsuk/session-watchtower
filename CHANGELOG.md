@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.51.7
+
+- **Calmer *doing* mark in the task list.** A task marked *doing* now shows a ring with a dot instead of a spinning ring. The status comes from the file, not from live work, and a column of spinning rings looked like broken circles. Busy session dots still spin.
+
 ## 0.51.6
 
 - **The Orchestration switch no longer breaks in a narrow Sessions view.** The hint next to it ("Choose a lead for this group first") pushed the switch label onto three lines; the label now stays on one line and the hint moves to the next line when there is no room.
