@@ -1256,14 +1256,22 @@ function effectiveRoles(g) {
   return out;
 }
 
+// 모든 대장 장부에서 아직 열려 있는 일꾼(닫히지 않았고 여는 중이 아닌)의 세션 ID
+function openWorkerSids() {
+  return new Set(orch.listLedgers(HOME).flatMap((d) => d.workers.filter((w) => !w.closedAt && !w.pending).map((w) => w.sid)));
+}
+
 // 보드 표와 그룹을 맞춰 본다. 그룹이 팀의 원본이라 확장은 보드 파일을 고치지 않는다:
 // 보드에만 있는 세션은 그룹에 넣을 수 있게, 그룹에만 있는 세션은 대장에게 보드에 넣어 달라고 할 글을 만든다
+// 대장이 wt-orch로 연 일꾼은 뺀다: 일꾼 목록은 대장 장부가 맡아서, 표에 적으라고 하면 일꾼을 열고 닫을 때마다 대장 대화만 길어진다
 function boardGroupSync(g) {
   const rows = boardRowsOf(g.memo);
   if (!g.memo || !rows.length) return null;
+  const workers = openWorkerSids();
   const memberRows = new Set();
   const groupOnly = [];
   for (const sid of Object.keys(g.members)) {
+    if (workers.has(sid)) continue;
     const s = sessionBySid(sid);
     const row = rowForTitle(rows, s && s.title);
     if (row) memberRows.add(row);
@@ -2095,7 +2103,7 @@ async function boardPayload(id) {
   // 세션마다 고유 색(그룹에 넣은 순서대로 8색을 돌려 쓴다): 세션 표와 지시와 결과에서 같은 세션을 한눈에 찾게
   const colorOf = new Map(sids.map((sid, i) => [sid, i % 8]));
   // 대장이 wt-orch로 연 일꾼(아직 닫지 않은 것): 대장이 첫 지시로 역할을 알려 주므로 카드에 "역할 안내" 단추를 두지 않는다
-  const workerSids = new Set(orch.listLedgers(HOME).flatMap((d) => d.workers.filter((w) => !w.closedAt && !w.pending).map((w) => w.sid)));
+  const workerSids = openWorkerSids();
   for (const r of members) { const e = eff.get(r.sid); r.color = colorOf.get(r.sid); r.lead = !!e.lead; r.role = e.extra; r.roleFromBoard = e.extraSource === 'board'; r.worker = workerSids.has(r.sid); }
   members.sort((a, b) => Number(b.lead) - Number(a.lead)); // 대장을 맨 위에
   const leadRow = members.find((r) => r.lead) || null;
@@ -2643,8 +2651,10 @@ function boardHtml(webview) {
   .wait { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid color-mix(in srgb, var(--bad) 25%, transparent); }
   .wait:first-of-type { border-top: 0; }
   .wait code { font-family: var(--vscode-editor-font-family); font-size: 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
-  .card { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--sc, var(--line)); border-radius: 8px; padding: 6px 10px; display: grid; gap: 2px; }
+  /* 세션 하나가 가로 한 줄: 카드 여러 개를 나란히 두면 "실행 중: …" 글이 잘려서, 이름·지금 하는 일·변경 세 칸을 한 줄에 두고 칸을 위아래로 맞춘다(좁으면 세 줄로) */
+  .grid { display: grid; grid-template-columns: fit-content(34%) minmax(0, 1fr) fit-content(30%); gap: 4px 0; }
+  .card { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; gap: 2px 14px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--sc, var(--line)); border-radius: 8px; padding: 6px 10px; }
+  @media (max-width: 620px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .card.lead { border-color: color-mix(in srgb, var(--gold) 55%, transparent); border-left-color: var(--gold); background: color-mix(in srgb, var(--gold) 7%, var(--panel)); }
   .card.offw { opacity: .6; }
   .card .l { display: flex; align-items: center; gap: 6px; min-width: 0; }

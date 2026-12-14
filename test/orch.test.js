@@ -342,6 +342,26 @@ test('일꾼 세션 이름을 바꾸면 보드와 wt-orch list가 지금 이름�
   // 열린 일꾼 카드에는 "역할 안내" 단추를 두지 않는다(대장이 첫 지시로 알려 준다). 사람이 넣은 구성원은 그대로
   assert.strictEqual(p.members.find((m) => m.sid === w.sid).worker, true, '열린 일꾼');
   assert.strictEqual(p.members.find((m) => m.sid === MEMBER).worker, false, '사람이 넣은 구성원');
+
+  // 보드 맞추기: 열린 일꾼은 "그룹에만 있는 세션"으로 잡지 않는다(일꾼 목록은 장부가 맡는다). 사람이 넣은 구성원은 그대로 잡는다
+  const memo = path.join(home, 'orch-board.md');
+  fs.writeFileSync(memo, ['# Team board', '', '## 1. Sessions and roles', '| Role | Session name | Scope | Doing now |', '|---|---|---|---|', '| Lead | **시험대장** | | |', '', '## 2. Tasks', ''].join('\n'));
+  const setMemo = (m) => {
+    const f = path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json');
+    const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+    data.groups.find((x) => x.id === 'gtest').memo = m;
+    fs.writeFileSync(f, JSON.stringify(data));
+    const t = new Date(Date.now() + Math.random() * 1000);
+    fs.utimesSync(f, t, t);
+  };
+  setMemo(memo);
+  try {
+    p = await ext._test.boardPayload('gtest');
+    assert.strictEqual(p.memo.file, memo);
+    assert.deepStrictEqual(p.sync && p.sync.groupOnly.map((x) => x.sid), [MEMBER], '구성원만 잡고 일꾼은 뺀다');
+  } finally {
+    setMemo('');
+  }
 });
 
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {

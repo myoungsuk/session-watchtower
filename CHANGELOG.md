@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.51.8
+
+- **One row per session on the board.** Session cards now span the full width, one session per row, with the name, the current activity and the changes in aligned columns, so "Running: ..." is no longer cut off after a few words. In a narrow board each card falls back to three lines.
+- **Board sync leaves orchestration workers out.** Workers a lead opened with `wt-orch` are no longer reported as "in the group but not in the table". The lead's ledger already lists them, and asking the lead to add and remove a table row each time a worker opens or closes only made its conversation longer.
+
 ## 0.51.7
 
 - **Calmer *doing* mark in the task list.** A task marked *doing* now shows a ring with a dot instead of a spinning ring. The status comes from the file, not from live work, and a column of spinning rings looked like broken circles. Busy session dots still spin.
