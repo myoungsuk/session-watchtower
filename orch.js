@@ -318,7 +318,7 @@ How a leader should work:
   - Keep or close: a worker re-reads its whole conversation with every reply, so short conversations are cheaper.
     Keep a worker when the next work is on the same files or topic and comes soon (its context still helps).
     Close it and open a new one when the topic changes, another model fits better, or its conversation is long.
-    Mechanical work (searching, listing, copying) -> sonnet. Review and implementation -> opus.
+    Mechanical work (searching, listing, copying) -> sonnet. Implementation, writing tests and review -> opus.
   - Before closing, make sure the worker wrote a handoff file (see below). Give that file to the next worker
     on the same topic under "Read first".
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
