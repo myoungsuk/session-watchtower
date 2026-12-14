@@ -552,5 +552,6 @@
   "The task list file is too large to show here ({0} KB).": "작업 목록 파일이 너무 커서 보여 줄 수 없습니다({0} KB).",
   "The task list file is not valid JSON: {0}": "작업 목록 파일이 올바른 JSON이 아닙니다: {0}",
   "The task list file cannot be read: {0}": "작업 목록 파일을 읽을 수 없습니다: {0}",
-  "The task list file has no \"groups\" or \"items\" list: {0}": "작업 목록 파일에 \"groups\"나 \"items\" 목록이 없습니다: {0}"
+  "The task list file has no \"groups\" or \"items\" list: {0}": "작업 목록 파일에 \"groups\"나 \"items\" 목록이 없습니다: {0}",
+  "Remove \"{0}\" from the group \"{1}\"? The session is not closed; only its place, role and lead badge in this group are removed.": "\"{0}\"을(를) \"{1}\" 그룹에서 뺄까요? 세션은 닫히지 않고, 이 그룹의 자리·역할·대장 표시만 지워집니다."
 }

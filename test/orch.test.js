@@ -311,6 +311,34 @@ test('인계: 일꾼이 report --handoff로 파일을 남기면 닫을 수 있�
   assert.strictEqual(r.code, 0, r.err);
 });
 
+test('일꾼 세션 이름을 바꾸면 보드와 wt-orch list가 지금 이름을 쓰고, 지금 이름으로도 찾는다. 장부는 그대로', async () => {
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '검토 일꾼' && !x.closedAt);
+  assert.ok(w, '검토 일꾼이 열려 있다');
+  let r = await run(['assign', '검토 일꾼', '이름 바꾸기 확인'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  // 사용자가 이름을 바꾼 것처럼: 살아 있는 세션 파일의 name과 기록의 custom-title을 바꾼다
+  for (const n of fs.readdirSync(sessDir)) {
+    const f = path.join(sessDir, n);
+    const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (d.sessionId === w.sid) fs.writeFileSync(f, JSON.stringify({ ...d, name: '새 검토' }));
+  }
+  fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), JSON.stringify({ type: 'custom-title', sessionId: w.sid, customTitle: '새 검토' }) + '\n');
+  r = await run(['list'], LEADER);
+  assert.match(r.out, /새 검토 \(opened as "검토 일꾼"\)/);
+  assert.match(r.out, /이름 바꾸기 확인 — 새 검토/);
+  r = await run(['role', '새 검토', '검토'], LEADER);
+  assert.strictEqual(r.code, 0, '지금 이름으로 찾는다: ' + r.err);
+  assert.strictEqual(orch.readLedger(LEADER, home).workers.find((x) => x.sid === w.sid).name, '검토 일꾼', '장부 파일의 이름은 고치지 않는다');
+  let p;
+  for (let i = 0; i < 40; i++) {
+    p = await ext._test.boardPayload('gtest');
+    if (p.ledger.workers.some((x) => x.sid === w.sid && x.name === '새 검토')) break;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  assert.ok(p.ledger.workers.some((x) => x.sid === w.sid && x.name === '새 검토'), '보드 일꾼 칩은 지금 이름');
+  assert.ok(p.ledger.tasks.some((t) => t.title === '이름 바꾸기 확인' && t.who === '새 검토'), '맡긴 일 이름표도 지금 이름');
+});
+
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {
   let r = await run(['help'], '');
   assert.strictEqual(r.code, 0);

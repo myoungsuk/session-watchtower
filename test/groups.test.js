@@ -366,6 +366,15 @@ test('공유 메모: 파일을 연결하면 보드에 보이고, 파일이 바�
   fs.writeFileSync(memo, '# Ops board\n\n- decided: Friday\n');
   await waitFor(() => /decided: Friday/.test(panel.lastPayload().memo.html), '메모 파일이 바뀌면 다시 그림', 9000);
 
+  // 보드의 ✕는 먼저 묻는다: 취소하면 그대로, "그룹에서 빼기"를 골라야 뺀다
+  const removeAsk = () => stub.calls.filter((c) => c[0] === 'warn' && /from the group/.test(c[1]) && c[2][0] && c[2][0].modal).length;
+  const asked0 = removeAsk();
+  panel.send({ type: 'remove', sid: SID.v });
+  await waitFor(() => removeAsk() === asked0 + 1, '빼기 전에 묻는다');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.strictEqual(panel.lastPayload().members.length, 4, '취소하면 빠지지 않는다');
+  const prevAnswer = stub.state.answer;
+  stub.state.answer = (m, b) => (/from the group/.test(m) ? b[1] : (prevAnswer ? prevAnswer(m, b) : undefined));
   panel.send({ type: 'remove', sid: SID.v });
   await waitFor(() => panel.lastPayload().members.length === 3, '보드에서 빠짐');
   await waitFor(() => P().mine.some((r) => r.sid === SID.v), '이 폴더 칸으로 돌아옴');
@@ -415,7 +424,7 @@ test('유동 역할: 보드의 "세션과 역할" 표가 역할을 정하고(손
   panel.send({ type: 'addFromBoard', sid: SID.x });
   await waitFor(() => team('Chatbot ops').rows.some((r) => r.sid === SID.x && r.role === 'Docs' && r.roleFromBoard), '보드에만 있던 세션을 그룹에 넣으면 보드 역할로 보인다');
   await waitFor(() => panel.lastPayload().sync.boardOnly.length === 1, '이제 보드에만 있는 것은 Ghost 하나');
-  panel.send({ type: 'remove', sid: SID.x }); // 다음 시험을 위해 되돌림
+  panel.send({ type: 'remove', sid: SID.x }); // 다음 시험을 위해 되돌림(묻는 창에는 위에서 정한 대로 "빼기"로 답한다)
   await waitFor(() => !team('Chatbot ops').rows.some((r) => r.sid === SID.x), 'Loner 뺌');
 
   // 역할 안내는 보드의 역할로, 유동 역할 규칙과 자기 검토 금지를 함께

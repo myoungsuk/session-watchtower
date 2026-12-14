@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.51.1
+
+- **A renamed worker shows its current name.** When you rename a worker session, the board's worker chips and task labels and `wt-orch list` show the new name (`wt-orch list` adds the name it was opened with), and `wt-orch role|assign|close` also find the worker by its new name. The lead's task list file keeps the name the worker was opened with.
+- **The ✕ on a board card asks first.** Removing a session from the group with the ✕ on its card now asks for confirmation. The session itself is never closed; only its place, role and lead badge in the group are removed.
+
 ## 0.51.0
 
 - **A tighter group board.** A top line with orchestration on or off, open workers, waiting sessions, files not committed and recent commits, and the tasks given to workers (doing, blocked, done today). Chips show one session at a time and a search box filters sessions, tasks and messages. Sessions are small three-line cards with model and conversation size; a name is never cut before its role tag. Waiting sessions get a red box at the top that does not fold; cards and tasks only change color.

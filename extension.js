@@ -2110,12 +2110,14 @@ async function boardPayload(id) {
     const d = orch.readLedger(orchLead, HOME);
     const live = orch.liveSessions(HOME);
     const short = (f) => (f ? shortPath(f) : '');
+    // 사용자가 일꾼 세션 이름을 바꿔도 장부에는 연 때 이름이 남는다: 보드에는 지금 이름을 쓴다(구성원 카드·거르기 칩과 같게)
+    const nameNow = (sid, fallback) => { const s = byId.get(sid); return (s && s.title) || fallback; };
     ledger = {
       workers: d.workers.filter((w) => !w.pending).slice(-12).reverse().map((w) => {
         const s = byId.get(w.sid);
-        return { sid: w.sid, name: w.name, role: w.role || '', model: w.model, state: orch.stateText(live, w), closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
-      tasks: d.tasks.slice(-20).reverse().map((t) => ({ n: t.n, status: t.status, title: t.title, who: t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' })),
+      tasks: d.tasks.slice(-20).reverse().map((t) => ({ n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' })),
     };
     // 맡긴 일 숫자: 하는 중·막힘(실패 포함)·오늘 끝. 진행 막대는 두지 않는다(장부에는 맡긴 일만 있어 하루 진척이 아니다)
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
@@ -2505,6 +2507,16 @@ function openHandoffFile(id, file) {
   Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', file)));
 }
 
+// 보드의 ✕: 잘못 눌러 대장·일꾼이 그룹에서 빠지지 않게 먼저 묻는다(세션은 닫지 않는다)
+async function confirmRemoveFromBoard(gid, sid) {
+  const g = groupById(gid);
+  if (!g || !g.members[sid]) return;
+  const s = raw.find((x) => x.sid === sid);
+  const yes = L('Remove from group');
+  const pick = await vscode.window.showWarningMessage(L('Remove "{0}" from the group "{1}"? The session is not closed; only its place, role and lead badge in this group are removed.', s ? s.title : sid.slice(0, 8), g.name), { modal: true }, yes);
+  if (pick === yes) removeFromGroup(sid);
+}
+
 async function openGroupBoard(id) {
   const gid = id || (loadGroups().groups.length === 1 ? loadGroups().groups[0].id : await pickGroup(L('Open the board of which group?')));
   const g = gid && groupById(gid);
@@ -2522,7 +2534,7 @@ async function openGroupBoard(id) {
     if (m.type === 'ready') { refreshSaid(g.id, true); postBoard(g.id); }
     else if (m.type === 'open' && sid) openClaudeSession(sid);
     else if (m.type === 'role' && sid) setSessionRole(sid);
-    else if (m.type === 'remove' && sid) removeFromGroup(sid);
+    else if (m.type === 'remove' && sid) confirmRemoveFromBoard(g.id, sid);
     else if (m.type === 'brief' && sid) copyRoleBrief(g.id, sid);
     else if (m.type === 'openHandoff' && typeof m.path === 'string') openHandoffFile(g.id, m.path);
     else if (m.type === 'addFromBoard') {

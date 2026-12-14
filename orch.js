@@ -136,13 +136,21 @@ function stateText(live, w) {
 }
 
 // 이름·제목·세션 ID 앞부분으로 일꾼 찾기
-function findWorker(d, key) {
+function findWorker(d, key, live) {
   const k = oneLine(key, 200);
   if (!k) return null;
   const open = d.workers.filter((w) => !w.closedAt && !w.pending);
-  return open.find((w) => w.sid === k || w.name === k || w.title === k)
-    || (k.length >= 6 ? open.find((w) => w.sid.startsWith(k)) : null)
-    || null;
+  const hit = open.find((w) => w.sid === k || w.name === k || w.title === k)
+    || (k.length >= 6 ? open.find((w) => w.sid.startsWith(k)) : null);
+  if (hit) return hit;
+  // 사용자가 일꾼 세션 이름을 바꿨으면 장부에는 연 때 이름이 남는다: 지금 이름으로도 찾는다(같은 이름이 둘이면 고르지 않는다)
+  const now = live ? open.filter((w) => (live.get(w.sid) || {}).name === k) : [];
+  return now.length === 1 ? now[0] : null;
+}
+// 일꾼의 지금 이름(살아 있는 세션의 이름), 없으면 장부에 적힌 연 때 이름
+function nameNow(live, w) {
+  const s = live && live.get(w.sid);
+  return (s && s.name) || w.name;
 }
 
 // ---------- 확장이 쓰는 함수 ----------
@@ -357,7 +365,7 @@ async function main(argv, env, home, io) {
 
   if (cmd === 'role') {
     const d = readLedger(me, home);
-    const w = findWorker(d, pos[1]);
+    const w = findWorker(d, pos[1], liveSessions(home));
     const role = oneLine(pos[2], 400);
     if (!w) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
     if (!role) return fail('give the role: wt-orch role "<worker>" "<role>"');
@@ -371,7 +379,7 @@ async function main(argv, env, home, io) {
 
   if (cmd === 'assign') {
     const d0 = readLedger(me, home);
-    const w = findWorker(d0, pos[1]);
+    const w = findWorker(d0, pos[1], liveSessions(home));
     const title = oneLine(pos[2], 200);
     if (!w) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
     if (!title) return fail('give the task in one line: wt-orch assign "<worker>" "<task>"');
@@ -435,17 +443,19 @@ async function main(argv, env, home, io) {
     const open = openWorkers(d);
     out(`Workers (${open.length}/${MAX_WORKERS} open):`);
     if (!d.workers.length) out('  (none)');
-    for (const w of d.workers.slice(-10)) out(`  ${w.name}${w.role ? ' (' + w.role + ')' : ''} · ${w.model} · ${stateText(live, w)}${w.handoff ? ' · handoff ' + w.handoff : ''}`);
+    const was = (w) => (nameNow(live, w) !== w.name ? ` (opened as "${w.name}")` : '');
+    for (const w of d.workers.slice(-10)) out(`  ${nameNow(live, w)}${was(w)}${w.role ? ' (' + w.role + ')' : ''} · ${w.model} · ${stateText(live, w)}${w.handoff ? ' · handoff ' + w.handoff : ''}`);
     out('Tasks:');
     const tasks = d.tasks.slice(-15);
     if (!tasks.length) out('  (none)');
-    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
+    const whoNow = (t) => { const w = d.workers.find((x) => x.sid === t.worker); return w ? nameNow(live, w) : t.who; };
+    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${whoNow(t)}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
     return 0;
   }
 
   if (cmd === 'close') {
     const d = readLedger(me, home);
-    const w = findWorker(d, pos[1]);
+    const w = findWorker(d, pos[1], liveSessions(home));
     if (!w) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
     const s = liveSessions(home).get(w.sid);
     if (s && (s.status === 'busy' || s.status === 'waiting') && !opt.force) return fail(`"${w.name}" is ${s.status}. Wait for it, or use --force.`);
