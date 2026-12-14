@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.51.6
+
+- **The Orchestration switch no longer breaks in a narrow Sessions view.** The hint next to it ("Choose a lead for this group first") pushed the switch label onto three lines; the label now stays on one line and the hint moves to the next line when there is no room.
+
 ## 0.51.5
 
 - **The lead guide says why to hand work over.** `wt-orch help` now explains that a lead keeps its own conversation short because every reply re-reads it, does only fixes of a few tool calls itself, and hands over even a big change in one file after writing down the design and limits.

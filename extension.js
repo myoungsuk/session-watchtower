@@ -3636,8 +3636,9 @@ function sessionsHtml(webview) {
   .btn.on { background: var(--vscode-inputOption-activeBackground, rgba(0, 120, 212, 0.3)); color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground)); }
   .btn svg { flex-shrink: 0; }
   /* 그룹 오케스트레이션 스위치(그룹 첫 줄): 켜짐은 초록 바탕에 손잡이 오른쪽 + "켜짐", 꺼짐은 회색에 왼쪽 + 흐린 "꺼짐"(아이콘 모양만으로는 티가 안 났다) */
-  .orchrow { display: flex; align-items: center; gap: 8px; padding: 2px 8px 4px 30px; font-size: 12px; }
-  .orchsw { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-foreground); font: inherit; cursor: pointer; }
+  /* 좁은 창에서 안내 글이 스위치 글자를 눌러 "오케스트레이션"이 세 줄로 깨졌다: 스위치는 줄지 않고, 안내 글이 자리가 없으면 아랫줄로 내려간다 */
+  .orchrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 2px 8px 4px 30px; font-size: 12px; }
+  .orchsw { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-foreground); font: inherit; cursor: pointer; }
   .orchsw:hover { background: var(--vscode-toolbar-hoverBackground); }
   .orchsw:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .orchsw[disabled] { cursor: default; opacity: .6; }
