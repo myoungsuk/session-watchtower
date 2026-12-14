@@ -239,15 +239,18 @@ async function sendRequest(body, home) {
     if (r) { try { fs.unlinkSync(resp); } catch { /* 없음 */ } return r; }
   }
   try { fs.unlinkSync(path.join(dirOf('requests', home), id + '.json')); } catch { /* 이미 가져감 */ }
-  return { ok: false, error: 'Session Watchtower did not answer. Check that VS Code is open on this folder, Session Watchtower is installed, and the setting "Orchestration" is on.' };
+  return { ok: false, error: 'Session Watchtower did not answer. Check that VS Code is open on this folder and Session Watchtower 0.49 or later is installed.' };
 }
 
 const HELP = `wt-orch: open, track and close worker sessions from a leader Claude Code session (Session Watchtower).
 The command is ~/.claude/session-watchtower/bin/wt-orch (not on PATH; call it by that path).
 
+Only the lead of a group can open workers, and only while that group's Orchestration switch is on
+(the user makes the group and the lead in the Sessions view; outside a group, work as a single session).
+
 Leader commands (run in the leader session):
   wt-orch open --model <sonnet|opus|...> --title "<short name>"
-      Opens a new Claude Code tab with that model in this VS Code window, adds it to your group,
+      Opens a new Claude Code tab with that model in this VS Code window, adds it to your group as a worker,
       and prints its name. Then give it the work with SendMessage (to: that name, notify_when_idle: true).
       Opening takes up to 3 minutes: run it with a Bash timeout of 300000 ms.
   wt-orch assign "<worker>" "<task, one line>"     Write a task for a worker in the task list (status doing).

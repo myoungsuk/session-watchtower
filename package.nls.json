@@ -5,8 +5,6 @@
   "command.refresh": "Refresh",
   "command.showAliveOnly": "Show open sessions only",
   "command.showAll": "Show all sessions",
-  "command.orchOn": "Turn orchestration on in this window",
-  "command.orchOff": "Turn orchestration off in this window",
   "command.pickWindow": "Change time range",
   "command.openSettings": "Open all Watchtower settings",
   "command.openFileDiff": "Compare with before this session",
@@ -82,7 +80,6 @@
   "config.newSessionTool": "Which tool the \"+ New session\" button of the Sessions view opens.",
   "config.newSessionTool.claude": "Claude Code: a new conversation in a tab.",
   "config.newSessionTool.codex": "Codex: a new Codex chat (the Codex extension, or the Codex CLI in a terminal when the extension is not installed).",
-  "config.orchestration.enabled": "Let a leader Claude Code session open, track and close worker sessions with the `wt-orch` command (`~/.claude/session-watchtower/bin/wt-orch`). Workers open as tabs in the VS Code window that has the leader's folder open, join the leader's group, and are listed in a task list. Run `wt-orch help` in a session for the details. The Orchestration switch at the top of the Sessions view turns it on or off for one window; this setting is the default for windows where that button was never used.",
   "config.orchestration.maxWorkers": "How many worker sessions one leader may have open at the same time (1 to 3).",
   "config.orchestration.usageLimitPercent": "Do not open new workers when the Claude plan usage is at this percent or more."
 }

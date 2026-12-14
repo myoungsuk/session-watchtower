@@ -5,8 +5,6 @@
   "command.refresh": "새로 고침",
   "command.showAliveOnly": "열린 세션만 보기",
   "command.showAll": "모든 세션 보기",
-  "command.orchOn": "이 창 오케스트레이션 켜기",
-  "command.orchOff": "이 창 오케스트레이션 끄기",
   "command.pickWindow": "보는 기간 바꾸기",
   "command.openSettings": "Watchtower 설정 모두 보기",
   "command.openFileDiff": "세션 첫 변경 전과 비교",
@@ -82,7 +80,6 @@
   "config.newSessionTool": "세션 창의 \"+ 새 세션\" 단추가 여는 도구.",
   "config.newSessionTool.claude": "Claude Code: 탭에 새 대화.",
   "config.newSessionTool.codex": "Codex: 새 Codex 대화(Codex 확장, 확장이 없으면 터미널의 Codex CLI).",
-  "config.orchestration.enabled": "대장 Claude Code 세션이 `wt-orch` 명령(`~/.claude/session-watchtower/bin/wt-orch`)으로 일꾼 세션을 열고, 장부에 적고, 닫게 합니다. 일꾼은 대장의 폴더가 열린 VS Code 창의 탭으로 열리고, 대장의 그룹에 들어가고, 장부에 적힙니다. 자세한 쓰는 법은 세션에서 `wt-orch help`로 봅니다. 세션 창 맨 위 \"오케스트레이션\" 스위치로 창마다 따로 켜고 끌 수 있고, 이 설정은 그 단추를 누른 적 없는 창의 기본값입니다.",
   "config.orchestration.maxWorkers": "대장 하나가 동시에 열어 둘 수 있는 일꾼 세션 수(1 ~ 3).",
   "config.orchestration.usageLimitPercent": "Claude 요금제 사용량이 이 퍼센트 이상이면 새 일꾼을 열지 않습니다."
 }

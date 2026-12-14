@@ -507,8 +507,11 @@
   "Could not start the session: {0}": "세션을 만들지 못했습니다: {0}",
   "The plan usage is at {0}% (limit for new workers: {1}%).": "요금제 사용량이 {0}%입니다(새 일꾼을 여는 한도: {1}%).",
   "Orchestration": "오케스트레이션",
-  "Orchestration in this window: a leader session opens worker sessions by itself (up to {0} at a time). Click to turn it on or off for this window only.": "이 창의 오케스트레이션: 대장 세션이 일꾼 세션을 스스로 엽니다(동시에 {0}개까지). 누르면 이 창만 켜거나 끕니다.",
-  "Orchestration is on in this window.": "이 창의 오케스트레이션을 켰습니다. 대장이 일꾼 세션을 열 수 있습니다.",
-  "Orchestration is off in this window.": "이 창의 오케스트레이션을 껐습니다. 대장이 일꾼 세션을 열지 않습니다.",
-  "Orchestration is off in this VS Code window. The user can turn it on with the Orchestration switch at the top of the Sessions view.": "이 VS Code 창에서는 오케스트레이션이 꺼져 있습니다. 사용자가 세션 창 맨 위 \"오케스트레이션\" 스위치로 켤 수 있습니다."
+  "Orchestration in this group: the group's lead opens worker sessions by itself (up to {0} at a time). Click to turn it on or off.": "이 그룹의 오케스트레이션: 그룹 대장이 일꾼 세션을 스스로 엽니다(동시에 {0}개까지). 누르면 켜거나 끕니다.",
+  "Choose a lead for this group first: only the lead opens workers.": "먼저 이 그룹의 대장을 정하세요. 일꾼은 대장만 엽니다.",
+  "Workers open: {0}": "열린 일꾼 {0}개",
+  "Orchestration is on for the group \"{0}\".": "\"{0}\" 그룹의 오케스트레이션을 켰습니다.",
+  "Orchestration is off for the group \"{0}\".": "\"{0}\" 그룹의 오케스트레이션을 껐습니다.",
+  "Only the lead of a group can open workers. The user makes a group in the Sessions view, makes this session its lead, and turns on the group's Orchestration switch.": "일꾼은 그룹의 대장만 열 수 있습니다. 사용자가 세션 창에서 그룹을 만들고 이 세션을 대장으로 정한 뒤 그 그룹의 오케스트레이션 스위치를 켜야 합니다.",
+  "Orchestration is off for the group \"{0}\". The user can turn it on with the switch at the top of that group in the Sessions view.": "\"{0}\" 그룹의 오케스트레이션이 꺼져 있습니다. 사용자가 세션 창의 그 그룹 첫 줄 스위치로 켤 수 있습니다."
 }
