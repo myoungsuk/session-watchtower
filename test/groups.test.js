@@ -228,8 +228,8 @@ test('그룹 보드: 기다리는 세션, 세션 현황(커밋 안 한 파일), 
   stub.changeConfig('boardPageSize', 20);
   await waitFor(() => panel.lastPayload().saidSize === 20, '쪽 크기 20');
 
-  // 목차(나를 기다리는 것·세션·지시와 결과·공유 메모)마다 머리줄을 눌러 접고 편다. 접은 칸은 그룹마다 기억하고, 0.24.1에서 접어 둔 지시와 결과도 이어받는다
-  assert.strictEqual((panel.webview.html.match(/foldHead\('/g) || []).length, 4, '네 목차에 접기 머리줄');
+  // 목차(나를 기다리는 것·세션·일꾼과 할 일(오케스트레이션 그룹만)·지시와 결과·공유 메모)마다 머리줄을 눌러 접고 편다. 접은 칸은 그룹마다 기억하고, 0.24.1에서 접어 둔 지시와 결과도 이어받는다
+  assert.strictEqual((panel.webview.html.match(/foldHead\('/g) || []).length, 5, '다섯 목차에 접기 머리줄');
   assert.match(panel.webview.html, /aria-expanded/);
   assert.deepStrictEqual(panel.lastPayload().folded, {});
   await stub.context.globalState.update('claudeSessionChanges.boardSaidFolded', { [id]: true });

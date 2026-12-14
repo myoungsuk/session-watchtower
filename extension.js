@@ -1526,7 +1526,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 공유 메모에 적습니다.' : '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 사용자에게 전해 달라고 합니다.');
     if (memo) r.push('일을 멈추거나 대화를 정리하기 전에 공유 메모의 "인계"에 넘길 내용을 짧게 적습니다.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
-    if (isLead && g.orch) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
+    if (isLead && g.orch) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 일꾼마다 할 일에 맞는 역할을 직접 정하고(배포 역할은 주지 않음), 첫 메시지에 목표·완료 기준·먼저 읽을 파일을 주고, 닫기 전에 인계 파일을 받습니다. 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
     if (isLead) {
       L1.push('', '역할 나누기 (대장이 스스로 합니다):', `- 팀 명단: ${rosterPath(groupId) || '(없음)'}`,
         '  Session Watchtower가 그룹에 세션이 들어오거나 빠질 때, 상태·역할이 바뀔 때마다 새로 쓰는 파일입니다. 보고를 받을 때와 새 일을 나눌 때마다 다시 읽습니다.');
@@ -1563,7 +1563,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Exchange work through the shared memo.' : 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Ask the user to pass things on.');
     if (memo) r.push('Before you stop or clear the conversation, write a short handoff under "Handoff" in the shared memo.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
-    if (isLead && g.orch) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). First read \`${orchShimPath()} help\` once and follow it.`);
+    if (isLead && g.orch) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). Give each worker a role that fits its job (never a deploy role), give it the goal, the finish line and the files to read first, and get a handoff file before closing it. First read \`${orchShimPath()} help\` once and follow it.`);
     if (isLead) {
       L1.push('', 'Handing out roles (the lead does this on its own):', `- Team roster: ${rosterPath(groupId) || '(none)'}`,
         '  Session Watchtower rewrites this file whenever a session joins or leaves the group, or a state or role changes. Re-read it whenever a report comes in and before handing out work.');
@@ -2029,7 +2029,7 @@ async function dirtyFilesOf(cwd) {
 // (0.24.1은 "지시와 결과"만 { 그룹 ID: true }로 따로 기억했다 — 새 값이 없을 때만 그것을 읽는다)
 const BOARD_FOLD_KEY = 'claudeSessionChanges.boardFolded';
 const BOARD_FOLD_OLD_KEY = 'claudeSessionChanges.boardSaidFolded';
-const BOARD_FOLDS = new Set(['waiting', 'sessions', 'said', 'memo']);
+const BOARD_FOLDS = new Set(['waiting', 'sessions', 'orch', 'said', 'memo']);
 function boardFolded(id) {
   if (!ctx) return {};
   const f = { ...((ctx.globalState.get(BOARD_FOLD_KEY, {}) || {})[id] || {}) };
@@ -2100,6 +2100,22 @@ async function boardPayload(id) {
   const deployMoved = deployMove(g, eff);
   // 보드와 그룹 맞추기: 보드 "세션과 역할" 표에만 있는 세션, 그룹에만 있는 세션
   const sync = boardGroupSync(g);
+  // 오케스트레이션이 켜진 그룹: 대장 장부(일꾼·역할·모델·상태·인계 파일, 할 일과 결과).
+  // 대장이 일꾼에게 주는 지시는 SendMessage라 "지시와 결과"(사용자가 친 글)에 안 보인다
+  const orchLead = g.orch ? leadOf(g) : '';
+  let ledger = null;
+  if (orchLead) {
+    const d = orch.readLedger(orchLead, HOME);
+    const live = orch.liveSessions(HOME);
+    const short = (f) => (f ? shortPath(f) : '');
+    ledger = {
+      workers: d.workers.filter((w) => !w.pending).slice(-12).reverse().map((w) => {
+        const s = byId.get(w.sid);
+        return { sid: w.sid, name: w.name, role: w.role || '', model: w.model, state: orch.stateText(live, w), closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+      }),
+      tasks: d.tasks.slice(-20).reverse().map((t) => ({ n: t.n, status: t.status, title: t.title, who: t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? stampOf(t.checked) : '' })),
+    };
+  }
   // 지시와 결과는 쪽으로 나눠 보낸다(한 쪽에 몇 개는 설정)
   const all = b ? b.said : [];
   const size = cfg().boardPageSize;
@@ -2108,7 +2124,7 @@ async function boardPayload(id) {
   const page = b ? b.saidPage : 0;
   const said = all.slice(page * size, page * size + size).map((x) => ({ ...x, colors: x.sids.map((sid) => (colorOf.has(sid) ? colorOf.get(sid) : -1)) }));
   return {
-    setup, warnings, sync, tableMissing, deployMoved, lead: leadRow ? { sid: leadRow.sid, title: leadRow.title, state: leadRow.state, stateLabel: leadRow.stateLabel, canOpen: leadRow.canOpen, color: leadRow.color } : null,
+    setup, warnings, sync, tableMissing, deployMoved, ledger, lead: leadRow ? { sid: leadRow.sid, title: leadRow.title, state: leadRow.state, stateLabel: leadRow.stateLabel, canOpen: leadRow.canOpen, color: leadRow.color } : null,
     strings: boardStrings(), id, name: g.name, waiting, members, unknown: unknown.slice(0, 200), unknownMore: Math.max(0, unknown.length - 200),
     said, saidAll: all, saidTotal: all.length, saidPage: page, saidPages: pages, saidSize: size, saidBusy: !!(b && b.saidBusy), folded: boardFolded(id), memo, span: spanShort(cfg().lookbackHours),
     roots: (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath),
@@ -2150,6 +2166,9 @@ function boardStrings() {
     said: L('Instructions and results'), foldTip: L('Click to fold or unfold.'), saidTip: L('What you typed to these sessions, newest first, with the first line of each session\'s last answer to it. Messages from other sessions and system notes are left out; the same message sent to several sessions is shown once.'),
     saidNone: L('Nothing yet.'), saidBusy: L('Reading your messages…'), moreTip: L('Click to see the whole text'), openTip: L('Open this session'), prev: L('Previous'), next: L('Next'), first: L('Newest'),
     range: L('{0}–{1} of {2}', '{0}', '{1}', '{2}'), perPage: L('{0} per page · change', '{0}'), noReply: L('(no written answer)'),
+    orchTitle: L('Workers and tasks'), orchTip: L('The lead\'s task list (wt-orch): the workers it opened, their roles and models, the tasks it gave and the results they reported. The lead talks to workers with SendMessage, so this work is not in "Instructions and results".'),
+    orchNone: L('The lead has not opened a worker yet.'), worker: L('Worker'), modelCol: L('Model'), handoff: L('Handoff'), task: L('Task'), result: L('Result'),
+    tdoing: L('doing'), tdone: L('done'), tfailed: L('failed'), tblocked: L('blocked'), openFileTip: L('Open this file'),
     memo: L('Shared memo'), memoNone: L('No memo file linked. Link a Markdown file the sessions also read and write (like a coordination board), or create a new one.'),
     linkMemo: L('Link a file…'), newMemo: L('Create a memo file'), openMemo: L('Open in editor'), unlinkMemo: L('Unlink'),
     addSessions: L('Add sessions…'), copyBoard: L('Copy board as Markdown'), refresh: L('Refresh'), empty: L('No sessions in this group yet. Use "Add sessions…" or the group button on a session row.'),
@@ -2179,6 +2198,11 @@ function boardMarkdown(p) {
   lines.push('', `### ${L('Sessions')}`, '', `| ${L('Role')} | ${L('Session')} | ${L('State')} | ${L('Doing now')} | ${L('Not committed')} | ${L('Commits')} |`, '|---|---|---|---|---|---|');
   const cell = (t) => String(t == null ? '' : t).replace(/\|/g, '\\|').replace(/\s+/g, ' ');
   for (const r of p.members) lines.push(`| ${cell(r.role)} | ${cell(r.title)} | ${cell(r.stateLabel)} | ${cell(r.now || r.last)} | ${r.uncommitted ? r.uncommitted.length : 0} | ${r.commits || 0} |`);
+  if (p.ledger && (p.ledger.workers.length || p.ledger.tasks.length)) {
+    lines.push('', `### ${L('Workers and tasks')}`);
+    for (const w of p.ledger.workers) lines.push(`- ${w.name}${w.role ? ` (${w.role})` : ''} · ${w.model} · ${w.state}${w.handoff ? ' · ' + L('Handoff') + ': `' + w.handoff + '`' : ''}`);
+    for (const t of p.ledger.tasks) lines.push(`- ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' · `' + t.handoff + '`' : ''}`);
+  }
   const recentSaid = p.saidAll || p.said || [];
   if (recentSaid.length) {
     lines.push('', `### ${L('Instructions and results')}`);
@@ -2312,6 +2336,17 @@ function unlinkMemo(id) {
   refreshBoard(id);
 }
 
+// 보드의 인계 파일 열기: 그 그룹 대장 장부에 적힌 파일만 연다(웹뷰가 보낸 아무 경로나 열지 않는다)
+function openHandoffFile(id, file) {
+  const g = groupById(id);
+  const lead = g && g.orch ? leadOf(g) : '';
+  if (!lead) return;
+  const d = orch.readLedger(lead, HOME);
+  const known = new Set([...d.workers.map((w) => w.handoff), ...d.tasks.map((t) => t.handoff)].filter(Boolean));
+  if (!known.has(file)) return;
+  Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', file)));
+}
+
 async function openGroupBoard(id) {
   const gid = id || (loadGroups().groups.length === 1 ? loadGroups().groups[0].id : await pickGroup(L('Open the board of which group?')));
   const g = gid && groupById(gid);
@@ -2331,6 +2366,7 @@ async function openGroupBoard(id) {
     else if (m.type === 'role' && sid) setSessionRole(sid);
     else if (m.type === 'remove' && sid) removeFromGroup(sid);
     else if (m.type === 'brief' && sid) copyRoleBrief(g.id, sid);
+    else if (m.type === 'openHandoff' && typeof m.path === 'string') openHandoffFile(g.id, m.path);
     else if (m.type === 'addFromBoard') {
       // 보드 표에만 있는 세션을 그룹에 넣는다(sid가 없으면 찾은 세션 전부)
       const cur = groupById(g.id);
@@ -2425,6 +2461,16 @@ function boardHtml(webview) {
   @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
   .role { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 3px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.45)); cursor: pointer; white-space: nowrap; }
   .role.none { border-style: dashed; color: var(--vscode-descriptionForeground); }
+  .orcht { margin-bottom: 10px; }
+  .orcht td { padding: 4px 8px; vertical-align: top; word-break: break-word; }
+  .orcht tr.closedw td { color: var(--vscode-descriptionForeground); }
+  .orcht .title { cursor: pointer; }
+  .orcht .title:hover, .hf:hover { text-decoration: underline; color: var(--vscode-textLink-foreground); }
+  .hf { cursor: pointer; font-family: var(--vscode-editor-font-family); font-size: 12px; word-break: break-all; }
+  .tst { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 3px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.45)); white-space: nowrap; }
+  .tst.done { border-color: var(--vscode-charts-green); color: var(--vscode-charts-green); }
+  .tst.failed { border-color: var(--vscode-charts-red); color: var(--vscode-charts-red); }
+  .tst.blocked { border-color: var(--vscode-charts-orange); color: var(--vscode-charts-orange); }
   .role.board { border-style: dashed; border-color: var(--vscode-textLink-foreground); }
   .title { font-weight: 600; cursor: pointer; }
   .title.other { cursor: default; font-weight: 500; }
@@ -2585,6 +2631,29 @@ function boardHtml(webview) {
       h += '<div class="warnbox" title="' + esc(S.unknownTip) + '"><b>⚠ ' + esc(String(S.unknownTitle || '').replace('{0}', p.span)) + ' · ' + (p.unknown.length + p.unknownMore) + '</b>'
         + '<ul class="paths" data-scroll="paths">' + p.unknown.map((f) => '<li><code title="' + esc(f) + '">' + esc(rel(f)) + '</code></li>').join('') + '</ul></div>';
     }
+    // 3-1. 대장 장부(오케스트레이션이 켜진 그룹만)
+    if (p.ledger) {
+      const L0 = p.ledger;
+      h += foldHead('orch', esc(S.orchTitle) + '<span class="count">' + L0.workers.filter((w) => !w.closed).length + '</span>', S.orchTip);
+      if (!L0.workers.length && !L0.tasks.length) h += '<div class="muted">' + esc(S.orchNone) + '</div>';
+      else {
+        const hf = (f, shown) => (f ? '<span class="hf" data-act="openHandoff" data-path="' + esc(f) + '" title="' + esc(S.openFileTip + '\\n' + f) + '">' + esc(shown || f) + '</span>' : '');
+        h += '<table class="orcht"><thead><tr><th>' + esc(S.worker) + '</th><th>' + esc(S.role) + '</th><th>' + esc(S.modelCol) + '</th><th>' + esc(S.state) + '</th><th>' + esc(S.handoff) + '</th></tr></thead><tbody>';
+        for (const w of L0.workers) {
+          h += '<tr' + (w.closed ? ' class="closedw"' : '') + '><td>' + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : esc(w.name)) + '</td>'
+            + '<td>' + (w.role ? '<span class="role">' + esc(w.role) + '</span>' : '') + '</td><td>' + esc(w.model) + '</td><td>' + esc(w.state) + '</td><td>' + hf(w.handoff, w.handoffShown) + '</td></tr>';
+        }
+        h += '</tbody></table>';
+        if (L0.tasks.length) {
+          h += '<table class="orcht"><thead><tr><th class="num">#</th><th>' + esc(S.state) + '</th><th>' + esc(S.task) + '</th><th>' + esc(S.worker) + '</th><th>' + esc(S.result) + '</th><th>' + esc(S.handoff) + '</th><th></th></tr></thead><tbody>';
+          for (const t of L0.tasks) {
+            h += '<tr><td class="num">' + esc(t.n) + '</td><td><span class="tst ' + esc(t.status) + '">' + esc(S['t' + t.status] || t.status) + '</span></td><td>' + esc(t.title) + '</td><td>' + esc(t.who) + '</td><td>' + esc(t.result) + '</td><td>' + hf(t.handoff, t.handoffShown) + '</td><td class="muted" style="white-space:nowrap">' + esc(t.at) + '</td></tr>';
+          }
+          h += '</tbody></table>';
+        }
+      }
+      h += '</div>';
+    }
     // 4. 내가 한 말
     h += foldHead('said', esc(S.said) + (p.saidTotal ? '<span class="count">' + p.saidTotal + '</span>' : ''), S.saidTip);
     if (p.saidBusy && !p.said.length) h += '<div class="muted">' + esc(S.saidBusy) + '</div>';
@@ -2650,7 +2719,7 @@ function boardHtml(webview) {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     e.preventDefault();
-    vscode.postMessage({ type: el.dataset.act, sid: el.dataset.sid, dir: el.dataset.dir, i: el.dataset.i === undefined ? undefined : Number(el.dataset.i) });
+    vscode.postMessage({ type: el.dataset.act, sid: el.dataset.sid, dir: el.dataset.dir, path: el.dataset.path, i: el.dataset.i === undefined ? undefined : Number(el.dataset.i) });
   });
   window.addEventListener('message', (e) => { if (e.data && e.data.type === 'render') render(e.data.payload); });
   vscode.postMessage({ type: 'ready' });
@@ -3923,8 +3992,8 @@ function orchUsageBlock(model, limit) {
 }
 
 // 대장의 그룹(없으면 대장 이름으로 새로 만들고 대장 역할을 준다)에 일꾼을 넣는다
-function joinLeaderGroup(leader, leaderTitle, worker) {
-  const role = isKo() ? '일꾼' : 'Worker';
+function joinLeaderGroup(leader, leaderTitle, worker, wanted) {
+  const role = orch.oneLine(wanted, ROLE_MAX) || (isKo() ? '일꾼' : 'Worker'); // 대장이 정한 역할(없으면 일꾼)
   updateGroups((d) => {
     const g = d.groups.find((x) => leadOf(x) === leader);
     if (!g) return false; // 그룹은 사용자가 만든다(여기서 만들지 않는다)
@@ -3949,14 +4018,15 @@ function workspaceRootOf(cwd) {
 async function orchOpen(id, req, leaderLive) {
   const c = orchCfg();
   const title = orch.oneLine(req.title, orch.TITLE_MAX);
-  const why = orch.checkOpen(req, HOME, c.maxWorkers) || orchUsageBlock(req.model, c.usageLimit) || orch.reserveWorker(req.leader, HOME, id, title, c.maxWorkers);
+  const role = orch.oneLine(req.role, ROLE_MAX);
+  const why = orch.checkOpen(req, HOME, c.maxWorkers) || orchUsageBlock(req.model, c.usageLimit) || orch.reserveWorker(req.leader, HOME, id, title, c.maxWorkers, role);
   if (why) return orch.respond(id, HOME, { ok: false, error: why });
   const cwd = workspaceRootOf(leaderLive.cwd);
   let made;
   try { made = await createModelSession(req.model, title, cwd); } catch (e) { made = { error: String((e && e.message) || e) }; }
   if (made.error) { orch.dropReservation(req.leader, HOME, id); return orch.respond(id, HOME, { ok: false, error: made.error }); }
   const leaderTitle = (sessionBySid(req.leader) || {}).title || leaderLive.name;
-  joinLeaderGroup(req.leader, leaderTitle, made.sid);
+  joinLeaderGroup(req.leader, leaderTitle, made.sid, role);
   requestScan(true);
   await openClaudeSession(made.sid);
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
@@ -3967,8 +4037,27 @@ async function orchOpen(id, req, leaderLive) {
     await new Promise((r) => setTimeout(r, 500));
   }
   const name = (live && live.name) || title;
-  orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, model: req.model, cwd, leaderName: leaderLive.name }, id);
-  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, model: req.model, running: !!live });
+  orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, role, model: req.model, cwd, leaderName: leaderLive.name }, id);
+  // 새 일꾼은 CLAUDE.md와 대장의 첫 메시지만 안다. 프로젝트 안내(CLAUDE.md)가 없으면 대장에게 알린다
+  const guide = ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')].some((f) => { try { return fs.statSync(path.join(cwd, f)).isFile(); } catch { return false; } });
+  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd });
+}
+
+// 일꾼 역할 바꾸기: 장부와 그룹(대장 그룹에 있는 그 일꾼만)을 같이 바꾼다
+function orchRole(id, req) {
+  const why = orch.checkRole(req.role);
+  if (why) return orch.respond(id, HOME, { ok: false, error: why });
+  const role = orch.oneLine(req.role, ROLE_MAX);
+  const d = orch.readLedger(req.leader, HOME);
+  const w = d.workers.find((x) => x.sid === req.worker && !x.closedAt && !x.pending);
+  if (!w || !role) return orch.respond(id, HOME, { ok: false, error: 'no such open worker' });
+  orch.setWorkerRole(req.leader, HOME, w.sid, role);
+  updateGroups((gd) => {
+    const g = gd.groups.find((x) => leadOf(x) === req.leader);
+    if (!g || !g.members[w.sid]) return false;
+    g.members[w.sid].role = role;
+  });
+  return orch.respond(id, HOME, { ok: true, role });
 }
 
 async function orchClose(id, req) {
@@ -4000,6 +4089,7 @@ async function takeOrchRequests() {
         if (it.req.op === 'open' && !g) orch.respond(it.id, HOME, { ok: false, error: L('Only the lead of a group can open workers. The user makes a group in the Sessions view, makes this session its lead, and turns on the group\'s Orchestration switch.') });
         else if (it.req.op === 'open' && !g.orch) orch.respond(it.id, HOME, { ok: false, error: L('Orchestration is off for the group "{0}". The user can turn it on with the switch at the top of that group in the Sessions view.', g.name) });
         else if (it.req.op === 'open') await orchOpen(it.id, it.req, leaderLive);
+        else if (it.req.op === 'role') orchRole(it.id, it.req);
         else await orchClose(it.id, it.req);
       } catch (e) {
         try { orch.respond(it.id, HOME, { ok: false, error: String((e && e.message) || e).slice(0, 300) }); } catch { /* 답을 못 쓰면 명령이 기다리다 끝난다 */ }
@@ -5640,4 +5730,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { takeOrchRequests: () => takeOrchRequests(), matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

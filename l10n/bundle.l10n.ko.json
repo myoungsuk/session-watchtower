@@ -513,5 +513,19 @@
   "Orchestration is on for the group \"{0}\".": "\"{0}\" 그룹의 오케스트레이션을 켰습니다.",
   "Orchestration is off for the group \"{0}\".": "\"{0}\" 그룹의 오케스트레이션을 껐습니다.",
   "Only the lead of a group can open workers. The user makes a group in the Sessions view, makes this session its lead, and turns on the group's Orchestration switch.": "일꾼은 그룹의 대장만 열 수 있습니다. 사용자가 세션 창에서 그룹을 만들고 이 세션을 대장으로 정한 뒤 그 그룹의 오케스트레이션 스위치를 켜야 합니다.",
-  "Orchestration is off for the group \"{0}\". The user can turn it on with the switch at the top of that group in the Sessions view.": "\"{0}\" 그룹의 오케스트레이션이 꺼져 있습니다. 사용자가 세션 창의 그 그룹 첫 줄 스위치로 켤 수 있습니다."
+  "Orchestration is off for the group \"{0}\". The user can turn it on with the switch at the top of that group in the Sessions view.": "\"{0}\" 그룹의 오케스트레이션이 꺼져 있습니다. 사용자가 세션 창의 그 그룹 첫 줄 스위치로 켤 수 있습니다.",
+  "Workers and tasks": "일꾼과 할 일",
+  "The lead's task list (wt-orch): the workers it opened, their roles and models, the tasks it gave and the results they reported. The lead talks to workers with SendMessage, so this work is not in \"Instructions and results\".": "대장의 작업 장부(wt-orch)입니다. 대장이 연 일꾼, 그 역할과 모델, 맡긴 할 일과 일꾼이 보고한 결과가 나옵니다. 대장은 일꾼과 SendMessage로 말하므로 이 일은 \"지시와 결과\"에 나오지 않습니다.",
+  "The lead has not opened a worker yet.": "대장이 아직 일꾼을 열지 않았습니다.",
+  "Worker": "일꾼",
+  "Model": "모델",
+  "Handoff": "인계 파일",
+  "Task": "할 일",
+  "Result": "결과",
+  "doing": "하는 중",
+  "done": "끝",
+  "failed": "실패",
+  "blocked": "막힘",
+  "Open this file": "이 파일 열기",
+  "The file cannot be opened: {0}": "파일을 열 수 없습니다: {0}"
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.50.0
+
+- **The lead sets each worker's role.** `wt-orch open --role "<role>"` and `wt-orch role "<worker>" "<role>"` put the role in the group and on the board; a worker opened without one is still *Worker*. A worker can never take a deploy or release role, or be the lead.
+- **Handoff before closing.** A worker reports with `--handoff <file>` (a short note: what it did and where, what is left, what it decided and why) and the path is kept in the leader's task list for the next worker. `wt-orch close` is refused while the worker has no handoff file, unless the leader gives one (`--handoff <file>`) or says there is nothing to hand over (`--no-handoff`).
+- **Brief template and project guide.** `wt-orch help` now gives the leader a short first-message template (role, goal, task, done when, files to read first, what is already decided, what not to do, how to report) and rules for when to keep or close a worker. Opening a worker in a folder without `CLAUDE.md` tells the leader to write a short project guide first.
+- **Workers and tasks on the group board.** A group with orchestration on shows the lead's task list: workers with role, model, state and handoff file, and tasks with state, result and handoff file (click to open). The lead talks to workers with `SendMessage`, which *Instructions and results* leaves out.
+
 ## 0.49.0
 
 - **Leader orchestration (off by default, per group).** Turn on the **Orchestration** switch on the first line of a group (green = on) and that group's lead Claude Code session can open, reuse and close worker sessions by itself with the `wt-orch` command that Watchtower puts in `~/.claude/session-watchtower/bin/`. `wt-orch open --model <model> --title <name>` starts a conversation with that model, opens it as a tab in the window that has the leader's folder open (never a new window), adds it to the group as a worker and to the leader's task list, and prints the name to use with Claude Code's `SendMessage`. Workers report with `wt-orch report done|failed|blocked`; `wt-orch list`, `assign` and `close` keep the task list. At most 3 open workers per leader, workers cannot open workers, and no worker is opened when the plan usage is at 90% or more (both settings). Only the lead of a group can open workers; members, workers and sessions outside a group are told why at once, and no group is made by itself. A group without a lead cannot be switched on. See *Leader orchestration* in the README.

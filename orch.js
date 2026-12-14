@@ -19,6 +19,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[0-9a-z]+\])?$/;
 const TITLE_MAX = 80;
 const END_STATES = ['done', 'failed', 'blocked'];
+const ROLE_MAX = 40; // 확장의 그룹 역할 길이와 같다
+// 일꾼에게 주지 않는 역할: 배포·승격은 대장(과 사용자 승인)이 맡고, 대장은 그룹에 하나다. 확장의 DEPLOY_RE·LEAD_RE와 같은 말
+const DEPLOY_RE = /deploy|release|배포|승격|릴리스/i;
+const LEAD_RE = /^(lead|leader|대장|총괄|리더)$/i;
+const HANDOFF_MAX = 1000;
 
 const rootDir = (home) => path.join(home || os.homedir(), '.claude', 'session-watchtower', 'orch');
 const dirOf = (name, home) => path.join(rootDir(home), name);
@@ -103,6 +108,25 @@ function liveSessions(home) {
   return out;
 }
 
+// 일꾼 역할 검사. 문제가 있으면 이유를, 없으면 ''를 돌려준다(빈 역할은 확장이 "일꾼"으로 적는다)
+function checkRole(role) {
+  const r = oneLine(role, 400);
+  if (!r) return '';
+  if (r.length > ROLE_MAX) return `the role is too long (at most ${ROLE_MAX} characters)`;
+  if (DEPLOY_RE.test(r)) return 'a worker cannot take a deploy or release role: deploying stays with the lead, with the user\'s approval';
+  if (r.split(/[,·]/).some((x) => LEAD_RE.test(x.trim()))) return 'a worker cannot be the lead: the group has one lead, chosen by the user';
+  return '';
+}
+
+// 인계 파일: 있는 파일만 받고 절대 경로로 적는다(다음 일꾼이 어느 폴더에서든 읽게)
+function handoffPath(file, cwd) {
+  const f = oneLine(file, HANDOFF_MAX);
+  if (!f) return { error: 'give the handoff file: --handoff <file>' };
+  const abs = path.resolve(cwd || process.cwd(), f.replace(/^~(?=$|[\\/])/, os.homedir()));
+  try { if (!fs.statSync(abs).isFile()) return { error: `the handoff file is not a file: ${abs}` }; } catch { return { error: `the handoff file does not exist: ${abs}. Write it first.` }; }
+  return { file: abs };
+}
+
 function stateText(live, w) {
   if (w.closedAt) return 'closed';
   if (w.pending) return 'opening';
@@ -127,6 +151,8 @@ function checkOpen(req, home, maxWorkers) {
   if (!req || !UUID_RE.test(String(req.leader || ''))) return 'the request has no valid leader session';
   if (!MODEL_ID_RE.test(String(req.model || ''))) return 'invalid model name';
   if (!oneLine(req.title, TITLE_MAX)) return 'the worker needs a title';
+  const roleWhy = checkRole(req.role);
+  if (roleWhy) return roleWhy;
   if (ledgerOfWorker(req.leader, home)) return 'a worker session cannot open workers of its own';
   const d = readLedger(req.leader, home);
   const max = Math.max(1, Math.min(MAX_WORKERS, Number(maxWorkers) || MAX_WORKERS));
@@ -137,7 +163,7 @@ function checkOpen(req, home, maxWorkers) {
 }
 
 // 자리 잡기: 세지 않은 채 두 요청이 함께 들어와 한도를 넘지 않게, 잠근 장부에서 세고 바로 자리를 적는다. 막히면 이유를 돌려준다
-function reserveWorker(leader, home, id, title, maxWorkers) {
+function reserveWorker(leader, home, id, title, maxWorkers, role) {
   const max = Math.max(1, Math.min(MAX_WORKERS, Number(maxWorkers) || MAX_WORKERS));
   let why = '';
   updateLedger(leader, home, (d) => {
@@ -145,7 +171,7 @@ function reserveWorker(leader, home, id, title, maxWorkers) {
     d.workers = d.workers.filter((w) => !(w.pending && Date.now() - w.openedAt > 10 * 60 * 1000));
     if (openWorkers(d).length >= max) { why = `this leader already has ${max} open workers; reuse one or close one first`; return false; }
     if (openWorkers(d).some((w) => w.title === title)) { why = `a worker named "${title}" is already open; pick another title`; return false; }
-    d.workers.push({ sid: 'pending:' + id, name: title, title, model: '', cwd: '', openedAt: Date.now(), closedAt: 0, pending: true });
+    d.workers.push({ sid: 'pending:' + id, name: title, title, role: oneLine(role, ROLE_MAX), model: '', cwd: '', openedAt: Date.now(), closedAt: 0, pending: true });
     return undefined;
   });
   return why;
@@ -164,7 +190,16 @@ function recordWorker(leader, home, w, id) {
   return updateLedger(leader, home, (d) => {
     if (w.leaderName) d.leaderName = w.leaderName;
     d.workers = d.workers.filter((x) => x.sid !== 'pending:' + id);
-    d.workers.push({ sid: w.sid, name: w.name || w.title, title: w.title, model: w.model, cwd: w.cwd || '', openedAt: Date.now(), closedAt: 0 });
+    d.workers.push({ sid: w.sid, name: w.name || w.title, title: w.title, role: oneLine(w.role, ROLE_MAX), model: w.model, cwd: w.cwd || '', openedAt: Date.now(), closedAt: 0 });
+  });
+}
+
+// 일꾼 역할 바꾸기(확장이 그룹의 역할도 같이 바꾼다)
+function setWorkerRole(leader, home, sid, role) {
+  return updateLedger(leader, home, (d) => {
+    const w = d.workers.find((x) => x.sid === sid && !x.closedAt);
+    if (!w) return false;
+    w.role = oneLine(role, ROLE_MAX);
   });
 }
 
@@ -191,7 +226,7 @@ function pendingRequests(home) {
     let r = null;
     try { r = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { r = null; }
     const at = Number(r && r.at);
-    if (!r || !(Date.now() - at < REQUEST_MS) || at > Date.now() + 5000 || (r.op !== 'open' && r.op !== 'close')) {
+    if (!r || !(Date.now() - at < REQUEST_MS) || at > Date.now() + 5000 || !['open', 'close', 'role'].includes(r.op)) {
       try { fs.unlinkSync(f); } catch { /* 다른 창이 지움 */ }
       continue;
     }
@@ -220,7 +255,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const k = a.slice(2);
-      if (k === 'force' || k === 'json') opt[k] = true;
+      if (k === 'force' || k === 'json' || k === 'no-handoff') opt[k] = true;
       else opt[k] = argv[++i];
     } else pos.push(a);
   }
@@ -239,7 +274,7 @@ async function sendRequest(body, home) {
     if (r) { try { fs.unlinkSync(resp); } catch { /* 없음 */ } return r; }
   }
   try { fs.unlinkSync(path.join(dirOf('requests', home), id + '.json')); } catch { /* 이미 가져감 */ }
-  return { ok: false, error: 'Session Watchtower did not answer. Check that VS Code is open on this folder and Session Watchtower 0.49 or later is installed.' };
+  return { ok: false, error: 'Session Watchtower did not answer. Check that VS Code is open on this folder and Session Watchtower 0.50 or later is installed.' };
 }
 
 const HELP = `wt-orch: open, track and close worker sessions from a leader Claude Code session (Session Watchtower).
@@ -249,34 +284,52 @@ Only the lead of a group can open workers, and only while that group's Orchestra
 (the user makes the group and the lead in the Sessions view; outside a group, work as a single session).
 
 Leader commands (run in the leader session):
-  wt-orch open --model <sonnet|opus|...> --title "<short name>"
-      Opens a new Claude Code tab with that model in this VS Code window, adds it to your group as a worker,
-      and prints its name. Then give it the work with SendMessage (to: that name, notify_when_idle: true).
+  wt-orch open --model <sonnet|opus|...> --title "<short name>" [--role "<role>"]
+      Opens a new Claude Code tab with that model in this VS Code window, adds it to your group with that role
+      (default: worker), and prints its name. Then give it the work with SendMessage (to: that name, notify_when_idle: true).
       Opening takes up to 3 minutes: run it with a Bash timeout of 300000 ms.
+  wt-orch role "<worker>" "<role>"                 Change a worker's role (shown in the group and on the board).
   wt-orch assign "<worker>" "<task, one line>"     Write a task for a worker in the task list (status doing).
-  wt-orch list                                     Workers (model, running/idle/waiting/closed) and tasks.
-  wt-orch close "<worker>" [--force]               Close the worker's tab (refused while it is busy unless --force).
-                                                   Its git worktree and branch are kept.
+  wt-orch list                                     Workers (role, model, state, handoff file) and tasks.
+  wt-orch close "<worker>" [--force] [--handoff <file> | --no-handoff]
+      Close the worker's tab. Refused while it is busy (unless --force) and while it has no handoff file
+      (unless you give one or say --no-handoff). Its git worktree and branch are kept.
 Worker command (run in a worker session):
-  wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>]
+  wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>] [--handoff <file>]
       Write the result of your task in the leader's task list, then tell the leader with SendMessage.
+
+Before the first worker:
+  - A new worker knows nothing but CLAUDE.md and your message. Check that the project has a short guide
+    (CLAUDE.md: what the project is, folders, build and test, where decisions are written). If not, write
+    a short one first (30 to 60 lines).
 
 How a leader should work:
   - Split the work. Do small fixes yourself; give the rest to workers. At most ${MAX_WORKERS} open workers.
-  - Reuse an open worker for follow-up work on the same topic (send it another message).
-    Open a new one when the work needs another model or the worker's conversation is very long.
+  - Give each worker a role that says its job (--role "search", "review", "admin app"...). Roles change with the work:
+    use "wt-orch role". Never a deploy or release role: deploying and promoting stay with you, with the user's approval.
+  - Keep or close: a worker re-reads its whole conversation with every reply, so short conversations are cheaper.
+    Keep a worker when the next work is on the same files or topic and comes soon (its context still helps).
+    Close it and open a new one when the topic changes, another model fits better, or its conversation is long.
     Mechanical work (searching, listing, copying) -> sonnet. Review and implementation -> opus.
-  - Close workers you no longer need.
+  - Before closing, make sure the worker wrote a handoff file (see below). Give that file to the next worker
+    on the same topic under "Read first".
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
     the worker stopped without reporting: run "wt-orch list" and check it.
   - A worker that changes files should work in its own git worktree (tell it to use EnterWorktree).
   - A worker waiting for a permission prompt needs the user, not you: tell the user which tab.
   - Workers cannot open workers. Leader and workers should use the same permission mode,
     or messages between them may wait for approval.
-First message to a new worker (add your task):
-  "You are a worker of <leader name>. Task: ... When you finish, run:
-   wt-orch report done|failed|blocked \\"<result>\\"  and then SendMessage the result to <leader name>.
-   If you change files, use EnterWorktree first."`;
+First message to a new worker (short: point to files, do not paste them):
+  "You are a worker of <leader name>. Role: <role>.
+   Goal: <why this work matters, one line>
+   Task: <what to do>
+   Done when: <how you and I know it is finished>
+   Read first: <project guide>, <handoff file of the previous worker, if any>, <2 or 3 files>
+   Already decided: <where decisions are written, or: none>
+   Do not: deploy or promote, touch production data, edit files another worker owns (<which>). Ask me instead.
+   When you finish: write a short handoff file (what you did and where, what is left, what you decided and why)
+   outside your worktree if you use one, run  wt-orch report done|failed|blocked \\"<result>\\" --handoff <file>
+   and then SendMessage the result to <leader name>. If you change files, use EnterWorktree first."`;
 
 async function main(argv, env, home, io) {
   const { pos, opt } = parseArgs(argv);
@@ -291,12 +344,28 @@ async function main(argv, env, home, io) {
   if (cmd === 'open') {
     const model = String(opt.model || '');
     const title = oneLine(opt.title, TITLE_MAX);
-    const why = checkOpen({ leader: me, model, title }, home);
+    const role = oneLine(opt.role, 400);
+    const why = checkOpen({ leader: me, model, title, role }, home);
     if (why) return fail(why);
-    const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title }, home);
+    const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role }, home);
     if (!r.ok) return fail(r.error || 'could not open the worker');
-    out(`Opened worker "${r.title}" (model ${r.model}).`);
+    out(`Opened worker "${r.title}" (model ${r.model}${r.role ? ', role ' + r.role : ''}).`);
     out(`Send it work with SendMessage to: ${r.name}   (set notify_when_idle: true)`);
+    if (r.guide === false) out(`Note: ${r.cwd || 'the project folder'} has no CLAUDE.md, so the worker starts without a project guide. Before giving work, write a short one (what the project is, folders, build and test, where decisions are written; 30 to 60 lines) or name a guide file under "Read first" in your first message.`);
+    return 0;
+  }
+
+  if (cmd === 'role') {
+    const d = readLedger(me, home);
+    const w = findWorker(d, pos[1]);
+    const role = oneLine(pos[2], 400);
+    if (!w) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
+    if (!role) return fail('give the role: wt-orch role "<worker>" "<role>"');
+    const why = checkRole(role);
+    if (why) return fail(why);
+    const r = await sendRequest({ v: 1, op: 'role', leader: me, worker: w.sid, role }, home);
+    if (!r.ok) return fail(r.error || 'could not set the role');
+    out(`"${w.name}" is now: ${role}`);
     return 0;
   }
 
@@ -323,6 +392,12 @@ async function main(argv, env, home, io) {
     if (!result) return fail('add the result in one line');
     const d0 = ledgerOfWorker(me, home);
     if (!d0) return fail('this session is not an open worker of any leader.');
+    let handoff = '';
+    if (opt.handoff !== undefined) {
+      const h = handoffPath(opt.handoff);
+      if (h.error) return fail(h.error);
+      handoff = h.file;
+    }
     let hit = null;
     updateLedger(d0.leader, home, (d) => {
       const mine = d.tasks.filter((t) => t.worker === me);
@@ -331,16 +406,19 @@ async function main(argv, env, home, io) {
         // 대장이 assign을 안 했어도 보고는 남긴다
         const n = d.tasks.reduce((m, t) => Math.max(m, Number(t.n) || 0), 0) + 1;
         const w = d.workers.find((x) => x.sid === me);
-        hit = { n, title: '(not assigned)', worker: me, who: w ? w.name : me.slice(0, 8), status, since: Date.now(), checked: Date.now(), result };
+        hit = { n, title: '(not assigned)', worker: me, who: w ? w.name : me.slice(0, 8), status, since: Date.now(), checked: Date.now(), result, ...(handoff ? { handoff } : {}) };
         d.tasks.push(hit);
-        return undefined;
+      } else {
+        hit.status = status;
+        hit.result = result;
+        hit.checked = Date.now();
+        if (handoff) hit.handoff = handoff;
       }
-      hit.status = status;
-      hit.result = result;
-      hit.checked = Date.now();
+      const w = d.workers.find((x) => x.sid === me && !x.closedAt);
+      if (w && handoff) w.handoff = handoff; // 그 일꾼의 마지막 인계 파일(닫기 전에 본다)
       return undefined;
     });
-    out(`Task ${hit.n} is now ${status}. Now tell the leader with SendMessage${d0.leaderName ? ` (to: ${d0.leaderName})` : ''}.`);
+    out(`Task ${hit.n} is now ${status}.${handoff ? ` Handoff: ${handoff}.` : ''} Now tell the leader with SendMessage${d0.leaderName ? ` (to: ${d0.leaderName})` : ''}.`);
     return 0;
   }
 
@@ -357,11 +435,11 @@ async function main(argv, env, home, io) {
     const open = openWorkers(d);
     out(`Workers (${open.length}/${MAX_WORKERS} open):`);
     if (!d.workers.length) out('  (none)');
-    for (const w of d.workers.slice(-10)) out(`  ${w.name} · ${w.model} · ${stateText(live, w)}`);
+    for (const w of d.workers.slice(-10)) out(`  ${w.name}${w.role ? ' (' + w.role + ')' : ''} · ${w.model} · ${stateText(live, w)}${w.handoff ? ' · handoff ' + w.handoff : ''}`);
     out('Tasks:');
     const tasks = d.tasks.slice(-15);
     if (!tasks.length) out('  (none)');
-    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}`);
+    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
     return 0;
   }
 
@@ -371,6 +449,14 @@ async function main(argv, env, home, io) {
     if (!w) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
     const s = liveSessions(home).get(w.sid);
     if (s && (s.status === 'busy' || s.status === 'waiting') && !opt.force) return fail(`"${w.name}" is ${s.status}. Wait for it, or use --force.`);
+    // 닫으면 그 대화에만 있던 판단이 사라진다: 인계 파일이 적혀 있거나, 대장이 적거나, 넘길 것이 없다고 밝혀야 닫는다
+    if (opt.handoff !== undefined) {
+      const h = handoffPath(opt.handoff);
+      if (h.error) return fail(h.error);
+      updateLedger(me, home, (x) => { const y = x.workers.find((v) => v.sid === w.sid && !v.closedAt); if (!y) return false; y.handoff = h.file; });
+    } else if (!w.handoff && !opt['no-handoff']) {
+      return fail(`"${w.name}" has no handoff file. What it learned is lost when it closes: ask it to write one and report with --handoff <file>, or close with --handoff <file> (you wrote it) or --no-handoff (nothing to hand over).`);
+    }
     const r = await sendRequest({ v: 1, op: 'close', leader: me, worker: w.sid }, home);
     if (!r.ok) return fail(r.error || 'could not close the worker');
     out(`Closed "${w.name}".${r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}`);
@@ -382,7 +468,7 @@ async function main(argv, env, home, io) {
 
 module.exports = {
   MAX_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
-  ledgerOfWorker, liveSessions, checkOpen, reserveWorker, dropReservation, recordWorker, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
+  ledgerOfWorker, liveSessions, stateText, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
 if (require.main === module) {

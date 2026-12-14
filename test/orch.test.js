@@ -161,6 +161,14 @@ test('close: 일하는 중이면 거절하고(--force 제외), 닫으면 탭을 
   const closed = [];
   stub.vscode.window.tabGroups.close = async (t) => { closed.push(t.label); return true; };
   r = await run(['close', '조사 일꾼'], LEADER);
+  assert.strictEqual(r.code, 1, '인계 파일이 없으면 닫지 않는다');
+  assert.match(r.err, /has no handoff file/);
+  assert.deepStrictEqual(closed, []);
+  r = await run(['close', '조사 일꾼', '--handoff', path.join(home, 'nope.md')], LEADER);
+  assert.match(r.err, /does not exist/);
+  const hf = path.join(home, '조사-인계.md');
+  fs.writeFileSync(hf, '# 인계\n');
+  r = await run(['close', '조사 일꾼', '--handoff', hf], LEADER);
   assert.strictEqual(r.code, 0, r.err);
   assert.deepStrictEqual(closed, ['조사 일꾼']);
   const w = orch.readLedger(LEADER, home).workers.find((x) => x.sid === worker1);
@@ -236,6 +244,71 @@ test('그룹 대장만, 그 그룹 스위치가 켜져 있을 때만 연다. 그
   web.send({ type: 'orchGroup', team: 'gtest' });
   await new Promise((r) => setTimeout(r, 300));
   assert.strictEqual(groups().find((g) => g.id === 'gtest').orch, true, '다시 켜진다');
+});
+
+test('대장이 일꾼 역할을 정하고 바꾼다. 배포·대장 역할은 일꾼에게 줄 수 없다. CLAUDE.md가 없으면 알려 준다', async () => {
+  let r = await run(['open', '--model', 'sonnet', '--title', '역할 일꾼', '--role', '배포'], LEADER);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.err, /cannot take a deploy or release role/);
+  r = await run(['open', '--model', 'sonnet', '--title', '역할 일꾼', '--role', '검토'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /\(model sonnet, role 검토\)/);
+  assert.match(r.out, /has no CLAUDE\.md/, '프로젝트 안내가 없으면 대장에게 먼저 쓰라고 알린다');
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '역할 일꾼' && !x.closedAt);
+  assert.strictEqual(w.role, '검토');
+  assert.strictEqual(groups().find((g) => g.id === 'gtest').members[w.sid].role, '검토', '그룹 역할도 대장이 정한 것');
+  // 장부를 건너뛴 요청 파일의 배포 역할도 확장이 막는다
+  const id = '00112233445566ff';
+  fs.writeFileSync(path.join(orch.dirOf('requests', home), id + '.json'), JSON.stringify({ v: 1, op: 'open', leader: LEADER, model: 'opus', title: '몰래배포', role: 'release', at: Date.now() }));
+  await ext._test.takeOrchRequests();
+  assert.match(JSON.parse(fs.readFileSync(path.join(orch.dirOf('responses', home), id + '.json'), 'utf8')).error, /deploy or release role/);
+
+  r = await run(['role', '역할 일꾼', '문서'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.strictEqual(groups().find((g) => g.id === 'gtest').members[w.sid].role, '문서');
+  assert.strictEqual(orch.readLedger(LEADER, home).workers.find((x) => x.sid === w.sid).role, '문서');
+  for (const bad of ['대장', 'release 담당']) {
+    r = await run(['role', '역할 일꾼', bad], LEADER);
+    assert.strictEqual(r.code, 1, bad);
+  }
+  assert.strictEqual(groups().find((g) => g.id === 'gtest').members[w.sid].role, '문서');
+  r = await run(['role', '없는 일꾼', '문서'], LEADER);
+  assert.match(r.err, /no open worker/);
+});
+
+test('인계: 일꾼이 report --handoff로 파일을 남기면 닫을 수 있고, 없으면 --no-handoff로만 닫는다. 보드에 장부가 보인다', async () => {
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '역할 일꾼' && !x.closedAt);
+  let r = await run(['report', 'done', '문서 정리 끝', '--handoff', path.join(home, '없음.md')], w.sid);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.err, /does not exist/);
+  const hf = path.join(home, '문서-인계.md');
+  fs.writeFileSync(hf, '# 한 일\n');
+  r = await run(['report', 'done', '문서 정리 끝', '--handoff', hf], w.sid);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /Handoff: .*문서-인계\.md/);
+  const d = orch.readLedger(LEADER, home);
+  assert.strictEqual(d.workers.find((x) => x.sid === w.sid).handoff, hf);
+  assert.strictEqual(d.tasks.find((t) => t.worker === w.sid).handoff, hf);
+  r = await run(['list'], LEADER);
+  assert.match(r.out, /역할 일꾼 \(문서\) · sonnet · idle · handoff .*문서-인계\.md/);
+
+  // 보드: 오케스트레이션이 켜진 그룹은 "일꾼과 할 일"에 장부를 보인다
+  const p = await ext._test.boardPayload('gtest');
+  assert.strictEqual(p.strings.orchTitle, '일꾼과 할 일');
+  const bw = p.ledger.workers.find((x) => x.sid === w.sid);
+  assert.strictEqual(bw.role, '문서');
+  assert.strictEqual(bw.handoff, hf);
+  assert.ok(p.ledger.tasks.some((t) => t.status === 'done' && t.handoff === hf && t.result === '문서 정리 끝'));
+  assert.ok(p.ledger.workers.some((x) => x.closed), '닫힌 일꾼도 흐리게 남긴다');
+  const p2 = await ext._test.boardPayload('gnolead');
+  assert.strictEqual(p2.ledger, null, '꺼진 그룹·대장 없는 그룹에는 장부 칸이 없다');
+
+  r = await run(['close', '역할 일꾼'], LEADER);
+  assert.strictEqual(r.code, 0, '인계 파일이 있으면 그냥 닫힌다: ' + r.err);
+  r = await run(['close', '구현 일꾼'], LEADER);
+  assert.match(r.err, /has no handoff file/);
+  r = await run(['close', '구현 일꾼', '--no-handoff'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
 });
 
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {
