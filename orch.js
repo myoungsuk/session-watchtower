@@ -383,5 +383,7 @@ module.exports = {
 };
 
 if (require.main === module) {
+  // `wt-orch list | head`처럼 읽는 쪽이 먼저 닫혀도 오류 더미를 내지 않는다(일은 이미 끝났다)
+  for (const s of [process.stdout, process.stderr]) s.on('error', (e) => { if (e && e.code === 'EPIPE') process.exit(process.exitCode || 0); throw e; });
   main(process.argv.slice(2), process.env).then((code) => { process.exitCode = code; }, (e) => { process.stderr.write('wt-orch: ' + ((e && e.message) || e) + '\n'); process.exitCode = 1; });
 }
