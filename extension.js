@@ -2127,7 +2127,8 @@ async function boardPayload(id) {
       workers: d.workers.filter((w) => !w.pending && !w.closedAt).reverse().map((w) => {
         const s = byId.get(w.sid);
         const z = s && s.alive ? contextGauge(s.context) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
-        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!z && z.pct >= orch.LARGE_PCT, sizeTip: z ? z.tip : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+        const zz = z ? orch.convSize(w.sid, (live.get(w.sid) || {}).cwd, HOME) : null; // 첫 답보다 10만 넘게 커졌는지(대장의 Large 줄과 같은 기준)
+        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
     };
     // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)

@@ -25,7 +25,10 @@ const DEPLOY_RE = /deploy|release|배포|승격|릴리스/i;
 const LEAD_RE = /^(lead|leader|대장|총괄|리더)$/i;
 const HANDOFF_MAX = 1000;
 const STALL_MS = 10 * 60 * 1000; // 하는 중인 일의 일꾼이 보고 없이 이보다 오래 쉬면 멈춘 것으로 본다
-const LARGE_PCT = 50; // 대화 크기가 자동 압축 기준의 이 % 이상이면 대장에게 알린다(상태 표시줄 노란색·전역 지침 "15만쯤"과 같은 선)
+// 대화가 그 세션의 첫 답보다 이만큼 커지면 대장에게 알린다. 새 세션은 첫 답이 이미 7만 ~ 10만이라(지시문·도구·메모리 약 66k + 첫 읽기)
+// 고정 %(예: 15만)로 자르면 새로 열어도 줄어드는 양이 작다. 10만쯤 커져야 닫고 새로 여는 비용(캐시 새로 쓰기·다시 읽기)을 넘는다(사용자 결정 12-15)
+const GROW_LARGE = 100000;
+const SETUP_PROMPT = 'This conversation was started by Session Watchtower to set its model.'; // 확장 NEW_MODEL_PROMPT의 앞부분
 const GONE_MS = 2 * 60 * 1000; // 일꾼 세션이 안 돌면 일을 맡긴 뒤 이만큼 지나서 멈춘 것으로 본다(막 연 일꾼은 세션 파일이 늦게 생길 수 있다)
 
 const rootDir = (home) => path.join(home || os.homedir(), '.claude', 'session-watchtower', 'orch');
@@ -174,11 +177,47 @@ function convSize(sid, cwd, home) {
   if (!(used > 0)) return null;
   const w = S.claudeCompactWindow(cwd, v.model, v.used);
   if (!(w.window > 0)) return null;
-  return { used, window: w.window, pct: Math.round((used / w.window) * 100) };
+  const start = startSize(file);
+  return { used, window: w.window, pct: Math.round((used / w.window) * 100), start, large: start > 0 && used - start >= GROW_LARGE };
+}
+// 세션의 시작 크기: 사람이 준 첫 질문에 대한 첫 답의 크기(0 = 아직 없음). Watchtower가 모델을 정하려고 보낸 한 단어 질문의 답(약 31k)은 뺀다
+function startSize(file) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (e) { return 0; }
+  try {
+    const dec = new (require('string_decoder').StringDecoder)('utf8');
+    const buf = Buffer.allocUnsafe(256 * 1024);
+    let pos = 0;
+    let rest = '';
+    let setup = false;
+    while (pos < 8 * 1024 * 1024) {
+      const n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (n <= 0) break;
+      pos += n;
+      const lines = (rest + dec.write(buf.subarray(0, n))).split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
+        let o;
+        try { o = JSON.parse(line); } catch (e) { continue; }
+        if (!o || o.isSidechain || !o.message) continue;
+        if (o.type === 'user') {
+          const c = o.message.content;
+          const text = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((x) => x && x.type === 'text') || {}).text : '';
+          if (typeof text === 'string' && text) setup = text.startsWith(SETUP_PROMPT); // 도구 결과만 있는 줄은 질문이 아니다
+        } else if (o.type === 'assistant' && !setup) {
+          const u = o.message.usage || {};
+          const sum = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0);
+          if (sum > 0) return sum;
+        }
+      }
+    }
+  } catch (e) { /* 못 읽으면 모름 */ } finally { fs.closeSync(fd); }
+  return 0;
 }
 function sizeText(z) {
   const k = (x) => (x >= 1e6 ? +(x / 1e6).toFixed(2) + 'M' : Math.round(x / 1000) + 'k');
-  return `${k(z.used)} / ${k(z.window)} (${z.pct}%)`;
+  return `${k(z.used)} / ${k(z.window)} (${z.pct}%)` + (z.start ? `, ${k(z.start)} at its first reply` : '');
 }
 
 // 이름·제목·세션 ID 앞부분으로 일꾼 찾기
@@ -357,6 +396,8 @@ Worker command (run in a worker session):
       Say what changed for the people who use the work and where it stands (pushed, on the test server,
       waiting for the user's decision...). Leave commit ids, test names and code names for the handoff file.
       If the leader did not assign the task, add --title with what the task was (else the board shows your tab name).
+  If the user talks to you directly in your tab, send the leader one line with SendMessage saying what the user asked
+  or decided (the user may watch only the leader's tab, and the leader plans with what it knows).
 
 Before the first worker:
   - A new worker knows nothing but CLAUDE.md and your message. Check that the project has a short guide
@@ -374,8 +415,8 @@ How a leader should work:
     One task per worker: when its task is done, close it. Keep it only for a small follow-up on the same
     files that comes right away. Otherwise open a new worker and give it the handoff file. A worker that took
     several tasks grows as long as one big session, and the saving is gone.
-    "wt-orch list" shows the conversation size of you and each worker (what every reply re-reads). At half of the
-    auto-compact point leader commands print a "Large:" line: close that worker after its task, or for yourself
+    "wt-orch list" shows the conversation size of you and each worker (what every reply re-reads). When a conversation
+    has grown 100k past its first reply, leader commands print a "Large:" line: close that worker after its task, or for yourself
     hand more work to workers and suggest /compact to the user when a piece of work is finished.
     Mechanical work (searching, listing, copying) -> sonnet. Implementation, writing tests and review -> opus.
   - Do not wait inside your own conversation: no sleep or polling loops (each check re-reads all of it).
@@ -394,7 +435,8 @@ How a leader should work:
     "Stalled:" line when a task is still in progress but its worker has been idle for 10 minutes or is not
     running, with no report. Closing a worker marks its tasks still in progress as failed (closed without a report).
   - A worker that changes files should work in its own git worktree (tell it to use EnterWorktree).
-  - A worker waiting for a permission prompt needs the user, not you: tell the user which tab.
+  - A worker waiting for a permission prompt needs the user, not you: leader commands print a "Waiting:" line for it;
+    tell the user which tab to open.
   - Workers cannot open workers. A new worker starts in your permission mode, so your messages
     do not wait for approval there. If you switch mode later, open workers keep theirs.
 First message to a new worker (short: point to files, do not paste them):
@@ -407,6 +449,7 @@ First message to a new worker (short: point to files, do not paste them):
    long file (over about 300 lines) or a whole log; each line you read is re-read with every reply.
    Already decided: <where decisions are written, or: none>
    Ledger: <commands or files you update when you finish, e.g. the project's task-list command with the item number; or: none>
+   If the user talks to you in your tab, tell me in one line with SendMessage what the user asked or decided.
    Do not: deploy or promote, touch production data, edit files another worker owns (<which>). Ask me instead.
    When you finish: update the Ledger, write a short handoff file (what you did and where, what is left, what you decided and why)
    outside your worktree if you use one, run  wt-orch report done|failed|blocked \\"<result in plain words>\\" --handoff <file>
@@ -437,16 +480,21 @@ async function main(argv, env, home, io) {
     for (const x of stalledTasks(d0, live0)) {
       out(`Stalled: task ${x.t.n} "${x.t.title}" — ${nameNow(live0, x.w)} ${x.why === 'gone' ? 'is not running' : `has been idle for ${x.min} min`} and has not reported. Ask it with SendMessage, or close it (its tasks still in progress are then marked failed).`);
     }
+    // 권한 질문 등 사용자를 기다리는 일꾼: 대장은 답할 수 없지만, 사용자가 대장 창만 보고 있어도 어느 탭을 열지 전할 수 있다
+    for (const wk of openWorkers(d0)) {
+      const s = live0.get(wk.sid);
+      if (s && s.status === 'waiting') out(`Waiting: ${nameNow(live0, wk)} is waiting for the user (${s.waitingFor || 'input'}). You cannot answer it: tell the user to open the tab "${nameNow(live0, wk)}".`);
+    }
     // 길어진 대화: 답할 때마다 통째로 다시 읽으므로 일꾼은 일이 끝나면 닫고, 대장은 일을 넘기거나 압축을 권한다
     for (const wk of openWorkers(d0)) {
       const s = live0.get(wk.sid);
       const z = s ? convSize(wk.sid, s.cwd, home) : null;
-      if (z && z.pct >= LARGE_PCT) out(`Large: ${nameNow(live0, wk)}'s conversation is ${sizeText(z)} of its auto-compact point; every reply re-reads all of it. When its current task is done, close it and give the next task to a new worker with the handoff file.`);
+      if (z && z.large) out(`Large: ${nameNow(live0, wk)}'s conversation is ${sizeText(z)}; every reply re-reads all of it. When its current task is done, close it and give the next task to a new worker with the handoff file.`);
     }
     if (cmd !== 'list') {
       const mine = live0.get(me);
       const z = convSize(me, mine && mine.cwd, home);
-      if (z && z.pct >= LARGE_PCT) out(`Large: your own conversation is ${sizeText(z)} of its auto-compact point. Give work to workers instead of doing it here; when a piece of work is finished and no worker is running, suggest /compact to the user with what comes next.`);
+      if (z && z.large) out(`Large: your own conversation is ${sizeText(z)}. Give work to workers instead of doing it here; when a piece of work is finished and no worker is running, suggest /compact to the user with what comes next.`);
     }
   }
 
@@ -555,7 +603,7 @@ async function main(argv, env, home, io) {
     const open = openWorkers(d);
     const mine = live.get(me);
     const zme = convSize(me, mine && mine.cwd, home);
-    if (zme) out(`Your conversation: ${sizeText(zme)}${zme.pct >= LARGE_PCT ? ' — large: give work to workers; when a piece of work is finished and no worker is running, suggest /compact to the user' : ''}`);
+    if (zme) out(`Your conversation: ${sizeText(zme)}${zme.large ? ' — large: give work to workers; when a piece of work is finished and no worker is running, suggest /compact to the user' : ''}`);
     out(`Workers (${open.length}/${MAX_WORKERS} open):`);
     if (!d.workers.length) out('  (none)');
     const was = (w) => (nameNow(live, w) !== w.name ? ` (opened as "${w.name}")` : '');
@@ -601,7 +649,7 @@ async function main(argv, env, home, io) {
 
 module.exports = {
   MAX_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
-  ledgerOfWorker, liveSessions, stateText, stalledTasks, convSize, LARGE_PCT, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
+  ledgerOfWorker, liveSessions, stateText, stalledTasks, convSize, GROW_LARGE, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
 if (require.main === module) {

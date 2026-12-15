@@ -457,27 +457,56 @@ test('멈춘 일은 대장 명령 맨 위와 보드에 알리고, 일꾼을 닫�
   assert.ok(p2.ledger.tasks.some((t) => t.title === '설정 검토' && t.result === '보고 없이 닫혔습니다.'));
 });
 
-test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 자동 압축 기준의 50%를 넘으면 대장 명령 맨 위에 Large 줄', async () => {
+test('시작 크기는 사람이 준 첫 질문의 첫 답이다(Watchtower의 모델 정하기 답은 뺀다). 첫 답보다 10만 커지면 large', () => {
+  const sid = 'ffffffff-1111-4222-8333-555555555555';
+  const f = path.join(projDir, sid + '.jsonl');
+  const u = (n) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 0, cache_read_input_tokens: n, output_tokens: 0 } } });
+  const q = (t) => JSON.stringify({ type: 'user', message: { role: 'user', content: t } });
+  const tool = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'x' }] } });
+  fs.writeFileSync(f, [q('This conversation was started by Session Watchtower to set its model. Reply with the single word: ready'), u(31000), q('일 시작'), u(80000), tool, u(175000)].join('\n') + '\n');
+  let z = orch.convSize(sid, project, home);
+  assert.strictEqual(z.start, 80000, '모델 정하기 답(31k)이 아니라 첫 일의 답');
+  assert.strictEqual(z.large, false, '95k 커짐은 아직 아니다');
+  fs.appendFileSync(f, u(185000) + '\n');
+  z = orch.convSize(sid, project, home);
+  assert.strictEqual(z.large, true, '105k 커지면 large');
+  fs.writeFileSync(f, [q('This conversation was started by Session Watchtower to set its model. Reply with the single word: ready'), u(31000)].join('\n') + '\n');
+  assert.strictEqual(orch.convSize(sid, project, home).start, 0, '모델 정하기 답만 있으면 시작 전');
+  fs.unlinkSync(f);
+});
+
+test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보다 10만 넘게 커지면 대장 명령 맨 위에 Large 줄', async () => {
   const o = await run(['open', '--model', 'sonnet', '--title', '크기 일꾼', '--task', '크기 보기'], LEADER);
   assert.strictEqual(o.code, 0, o.err);
   const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '크기 일꾼' && !x.closedAt);
   liveSession(w.sid, '크기 일꾼');
   const usage = (n) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { id: 'm' + n, role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 2, cache_read_input_tokens: n, output_tokens: 10 } }, timestamp: new Date().toISOString() }) + '\n';
   // 처음에는 작다: Large 줄이 없다
-  fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), usage(20000));
+  fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: '크기 보기 시작' } }) + '\n' + usage(20000));
+  fs.appendFileSync(path.join(projDir, LEADER + '.jsonl'), usage(60000));
   let r = await run(['list'], LEADER);
-  assert.match(r.out, /· conversation 20k \/ \d+k \(\d+%\)/, r.out);
+  assert.match(r.out, /· conversation 20k \/ \d+k \(\d+%\), 20k at its first reply/, r.out);
   assert.doesNotMatch(r.out, /Large:/);
   // 일꾼이 길어지고 대장도 길어짐
   fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), usage(190000));
   fs.appendFileSync(path.join(projDir, LEADER + '.jsonl'), usage(185000));
   r = await run(['list'], LEADER);
   assert.match(r.out, new RegExp("Large: " + orch.liveSessions(home).get(w.sid).name + "'s conversation is 190k / \\d+k \\(\\d+%\\)"), r.out);
-  assert.match(r.out, /Your conversation: 185k \/ \d+k \(\d+%\) — large/);
+  assert.match(r.out, /Your conversation: 185k \/ \d+k \(\d+%\), 60k at its first reply — large/);
   assert.doesNotMatch(r.out, /Large: your own/, 'list에서는 대장 크기를 Your conversation 줄로만 보인다');
   r = await run(['close', '없는 일꾼'], LEADER);
   assert.match(r.out, /Large: your own conversation is 185k/, '다른 대장 명령에는 대장 자신의 Large 줄');
   assert.doesNotMatch((await run(['report', 'finished', 'x'], w.sid)).out, /Large/, '일꾼 명령에는 띄우지 않는다');
+  // 권한 질문에서 사용자를 기다리는 일꾼은 대장 명령에 Waiting 줄
+  for (const n of fs.readdirSync(sessDir)) {
+    const f = path.join(sessDir, n);
+    const x = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (x.sessionId === w.sid) fs.writeFileSync(f, JSON.stringify({ ...x, status: 'waiting', waitingFor: 'permission' }));
+  }
+  assert.match((await run(['list'], LEADER)).out, /Waiting: 크기 일꾼 is waiting for the user \(permission\)\. You cannot answer it: tell the user to open the tab "크기 일꾼"/);
+  setStatus(w.sid, 'idle');
+  assert.doesNotMatch((await run(['list'], LEADER)).out, /Waiting:/);
+  assert.match(orch.HELP, /If the user talks to you directly in your tab, send the leader one line/);
   let p;
   for (let i = 0; i < 40; i++) {
     p = await ext._test.boardPayload('gtest');

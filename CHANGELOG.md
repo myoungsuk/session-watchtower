@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.55.0
+
+- **"Large" now means grown, not a fixed share.** A new session already starts at about 70k to 100k (instructions, tools and memory, plus its first reads), so a warning at half of a 300k auto-compact point left only 50k to 80k of real work, and a fresh worker would not have been much smaller. The `Large:` line and the yellow size on the board now come when a conversation has grown 100k past its first reply. The one-word reply Watchtower asks for to set a new session's model does not count as the first reply.
+- **Workers waiting for the user show up at the leader.** Leader commands print a `Waiting:` line with the tab name when a worker is waiting for the user (for example on a permission prompt), so a user who watches only the leader's tab is told which tab to open.
+- **What the user tells a worker reaches the leader.** `wt-orch help` and the first-message template ask a worker to tell the leader in one line when the user talks to it directly in its tab.
+
 ## 0.54.0
 
 - **Conversation size of every worker, for the leader.** Orchestration is meant to save tokens, but a worker that takes task after task grows as long as one big session, and the leader could not see that. `wt-orch list` now shows the conversation size (what every reply re-reads, against the auto-compact point, the same number as the status bar) of the leader and each open worker, and the board shows it on each worker. At 50% or more the board turns it yellow and the leader's commands print a `Large:` line: close that worker after its current task, or, for the leader itself, hand more work to workers and suggest `/compact` when a piece of work is finished.
