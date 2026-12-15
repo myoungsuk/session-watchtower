@@ -4543,16 +4543,20 @@ async function orchOpen(id, req, leaderLive) {
   const before = activeTab();
   await openClaudeSession(made.sid);
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
+  // 새로 앞에 온 Claude 탭이 일꾼 탭이다. 이름으로 찾지 않는다: worktree 일꾼은 Claude Code 목록에 없어 탭 이름이 일꾼 제목이 아니다
   let live = null;
+  let opened = null;
+  const noteOpened = () => { const a = !opened && activeClaudeTab(); if (a && a !== before) opened = a; };
   for (const until = Date.now() + ORCH_OPEN_WAIT_MS; Date.now() < until;) {
+    noteOpened();
     live = orch.liveSessions(HOME).get(made.sid) || null;
     if (live) break;
     await new Promise((r) => setTimeout(r, 500));
   }
+  noteOpened();
   // 일꾼이 뜬 뒤(숨은 탭에서 세션이 뜨는지 확인 못 해 기다린 뒤) 열기 전에 보던 탭(대장·파일 등 종류 상관없이)으로 돌아간다:
   // VS Code의 "앞서 쓴 편집기 열기". 그사이 사용자가 다른 탭으로 옮겼거나, 열기 전에 열린 탭이 없었으면 그대로 둔다
-  const front = before && activeClaudeTab();
-  if (front && tabLabelMatches(title, front.label) && !tabLabelMatches(title, before.label)) {
+  if (before && opened && activeTab() === opened) {
     try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
   }
   const name = (live && live.name) || title;

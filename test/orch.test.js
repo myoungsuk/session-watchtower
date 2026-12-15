@@ -790,10 +790,10 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
     assert.strictEqual(o.code, 0, o.err);
     assert.strictEqual(backs(), n, '사용자가 이미 다른 탭에 있으면 그대로 둔다');
     assert.doesNotMatch(o.out, /also works? in this folder/, 'worktree 일꾼은 함께 쓰는 일꾼이 아니다');
-    // 파일을 보고 있었으면 그 파일로 돌아간다
+    // 파일을 보고 있었으면 그 파일로 돌아간다. 탭 이름이 일꾼 제목이 아니어도(worktree 일꾼은 Claude Code 목록에 없어 다른 이름이 붙는다)
     stub.setTabs([[{ label: 'README', active: true }]]);
     const onCommand = stub.state.onCommand;
-    stub.state.onCommand = (id, sid) => { onCommand(id, sid); if (id === 'claude-vscode.editor.open') stub.setTabs([[{ label: 'README' }, { label: '둘째 일꾼', viewType: 'mainThreadWebview-claudeVSCodePanel', active: true }]]); };
+    stub.state.onCommand = (id, sid) => { onCommand(id, sid); if (id === 'claude-vscode.editor.open') stub.setTabs([[{ label: 'README' }, { label: 'Claude Code', viewType: 'mainThreadWebview-claudeVSCodePanel', active: true }]]); };
     let o2;
     try { o2 = await run(['open', '--model', 'sonnet', '--title', '둘째 일꾼'], LEADER); } finally { stub.state.onCommand = onCommand; stub.setTabs([]); }
     assert.strictEqual(o2.code, 0, o2.err);

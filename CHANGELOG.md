@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.58.5
+## 0.58.6
 
+- **Going back to your tab now works for workers opened with `--worktree`.** 0.58.4 recognised the new worker tab by its name, but a worker started in a worktree is not in Claude Code's session list, so its tab is first named *Claude Code* and you stayed on it. The worker tab is now recognised as the tab that came to the front when it opened, whatever its name.
 - **Workers listed in the team board are no longer reported as "only in the board table".** A lead that writes its workers into the board's *Sessions and roles* table got a *Board and group differ* note for every open worker, even though the worker was in the group, and the note came back each time it opened one. Workers the lead opened with `wt-orch`, open or closed, are now left out of that comparison, because the lead's task list already keeps track of them.
 - **Closing a worker that was never sent a message no longer leaves a failed task.** A worker opened only to try something (or by mistake) and closed with `--no-handoff` had its task marked *failed (closed without a report)*. If the worker never got a message besides Watchtower's own model-setting prompt, its tasks are now removed from the task list instead, and `wt-orch close` says so.
 
