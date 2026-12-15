@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.8
+
+- **One button fewer on session rows.** A session with no changed files in the window showed a "Load this session's changed files" button among its row buttons; the row had too many buttons, so it is gone. Sessions that changed files keep "Review all changes" and "Show changed files".
+
 ## 0.52.7
 
 - **Orchestration switch on the group's first line.** The switch used to sit on a second line under the group name, with the number of open workers next to it. It now sits on the group row itself, on the right: green when on, with the number of open workers next to it when there are any (the tooltip says the rest). The group name no longer wraps onto two lines.

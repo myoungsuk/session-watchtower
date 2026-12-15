@@ -3378,7 +3378,6 @@ function sessionsPayload() {
     activeTip: L('Show only sessions that are open right now (working, waiting or idle). The number counts this folder: {0}. Other folders: {1}.', '{0}', '{1}'),
     search: L('Search sessions'), searchHint: L('Name, role or folder · Enter: inside conversations'), searchDeep: L('Search conversations and answers for “{0}” (Enter)', '{0}'), noMatch: L('No matching sessions'), legend: L('What the colors mean'),
     archive: L('Archive'), unarchive: L('Restore from archive'), archivedTitle: L('Archived'), archiveRule: L('Choose when sessions move to Archived'),
-    loadChanges: L("Load this session's changed files"),
     rename: L('Rename session'),
     share: L('Copy this conversation for another session'),
     overlapTip: L('{0} file(s) here were also changed by another session. Click to compare or stop the warning.', '{0}'),
@@ -3761,11 +3760,11 @@ function sessionsHtml(webview) {
   const gearIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>';
   function row(r, inArchive) {
     const btn = (act, label, svg) => '<button class="act" data-act="' + act + '" data-sid="' + esc(r.sid) + '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' + svg + '</button>';
-    // 보는 기간 안에 바꾼 파일이 없는 세션은 "불러오기" 단추(그 세션의 마지막 작업분을 읽어 온다)
+    // 보는 기간 안에 바꾼 파일이 없는 세션에는 파일 단추를 두지 않는다(단추가 많다는 사용자 의견, 12-15)
     const acts = (r.team ? btn('role', strings.setRole, tagIcon) + btn('ungroup', strings.removeFromGroup, groupOutIcon) : btn('group', strings.addToGroup, groupAddIcon))
       + btn('rename', strings.rename, pencilIcon)
       + btn('share', strings.share, linkIcon)
-      + (inArchive ? '' : r.files ? btn('review', strings.review, reviewIcon) + btn('reveal', strings.showChanges, icon) : btn('reveal', strings.loadChanges, icon))
+      + (inArchive ? '' : r.files ? btn('review', strings.review, reviewIcon) + btn('reveal', strings.showChanges, icon) : '')
       + (inArchive ? btn('unarchive', strings.unarchive, restoreIcon) : btn('archive', strings.archive, archiveIcon));
     const ds = diffstat(r.add || 0, r.del || 0);
     // 둘째 줄: 지금 하는 일(작업 중·기다림일 때)과 변경 규모. 둘 다 없으면 한 줄짜리
