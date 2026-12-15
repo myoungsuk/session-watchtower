@@ -334,7 +334,12 @@ test('인계: 일꾼이 report --handoff로 파일을 남기면 닫을 수 있�
   assert.strictEqual(bw.role, '문서');
   assert.strictEqual(bw.handoff, hf);
   assert.ok(p.ledger.tasks.some((t) => t.status === 'done' && t.handoff === hf && t.result === '문서 정리 끝'));
-  assert.ok(p.ledger.workers.some((x) => x.closed), '닫힌 일꾼도 흐리게 남긴다');
+  assert.ok(!p.ledger.workers.some((x) => x.closed), '닫힌 일꾼은 칩에서 뺀다(결과·인계 파일은 할 일 카드에 남는다)');
+  orch.updateLedger(LEADER, home, (x) => { x.tasks.push({ n: 900, status: 'done', title: '어제 끝난 일', who: '조사 일꾼', worker: '', result: '끝', checked: Date.now() - 2 * 86400e3 }); });
+  const p3 = await ext._test.boardPayload('gtest');
+  assert.ok(p3.ledger.old.some((t) => t.n === 900) && !p3.ledger.tasks.some((t) => t.n === 900), '오늘 전에 끝난 일은 "지난 일"로 접는다');
+  assert.ok(p3.ledger.tasks.some((t) => t.result === '문서 정리 끝'), '오늘 끝난 일은 펼친다');
+  assert.strictEqual(p3.ledger.oldTotal, p3.ledger.old.length);
   const p2 = await ext._test.boardPayload('gnolead');
   assert.strictEqual(p2.ledger, null, '꺼진 그룹·대장 없는 그룹에는 장부 칸이 없다');
 

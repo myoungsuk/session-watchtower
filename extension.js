@@ -2123,12 +2123,19 @@ async function boardPayload(id) {
     // 사용자가 일꾼 세션 이름을 바꿔도 장부에는 연 때 이름이 남는다: 보드에는 지금 이름을 쓴다(구성원 카드·거르기 칩과 같게)
     const nameNow = (sid, fallback) => { const s = byId.get(sid); return (s && s.title) || fallback; };
     ledger = {
-      workers: d.workers.filter((w) => !w.pending).slice(-12).reverse().map((w) => {
+      // 닫힌 일꾼은 칩에서 뺀다: 그 일꾼의 결과·인계 파일은 아래 할 일 카드에 남아 있다
+      workers: d.workers.filter((w) => !w.pending && !w.closedAt).reverse().map((w) => {
         const s = byId.get(w.sid);
         return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
-      tasks: d.tasks.slice(-20).reverse().map((t) => ({ n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' })),
     };
+    // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)
+    const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+    const card = (t) => ({ n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
+    const past = (t) => (t.status === 'done' || t.status === 'failed') && !((t.checked || 0) >= today0.getTime());
+    ledger.tasks = d.tasks.filter((t) => !past(t)).reverse().map(card);
+    ledger.old = d.tasks.filter(past).slice(-20).reverse().map(card);
+    ledger.oldTotal = d.tasks.filter(past).length;
     // 맡긴 일 숫자: 하는 중·막힘(실패 포함)·오늘 끝. 진행 막대는 두지 않는다(장부에는 맡긴 일만 있어 하루 진척이 아니다)
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
     ledger.counts = {
@@ -2290,7 +2297,7 @@ function boardStrings() {
     saidNone: L('Nothing yet.'), saidBusy: L('Reading your messages…'), moreTip: L('Click to see the whole text'), openTip: L('Open this session'), prev: L('Previous'), next: L('Next'), first: L('Newest'),
     range: L('{0}–{1} of {2}', '{0}', '{1}', '{2}'), perPage: L('{0} per page · change', '{0}'), noReply: L('(no written answer)'),
     orchTitle: L('Workers and tasks'), orchTip: L('The lead\'s task list (wt-orch): the workers it opened, their roles and models, the tasks it gave and the results they reported. The lead talks to workers with SendMessage, so this work is not in "Instructions and results".'),
-    orchNone: L('The lead has not opened a worker yet.'), handoff: L('Handoff'),
+    orchNone: L('The lead has not opened a worker yet.'), handoff: L('Handoff'), oldTasks: L('Earlier tasks ({0})', '{0}'), noOpenWorkers: L('No worker is open now.'),
     tdoing: L('doing'), tdone: L('done'), tfailed: L('failed'), tblocked: L('blocked'), twait: L('waiting'), ttodo: L('to do'), openFileTip: L('Open this file'),
     orchOn: L('Orchestration on'), orchOff: L('Orchestration off'), orchPillTip: L('Whether the lead of this group may open worker sessions by itself (wt-orch). Change it with the switch on the group row.'),
     openWorkers: L('Open workers'), uncommittedTip: L('Files changed by the sessions of this group and not committed yet'),
@@ -2332,10 +2339,10 @@ function boardMarkdown(p) {
   lines.push('', `### ${L('Sessions')}`, '', `| ${L('Role')} | ${L('Session')} | ${L('State')} | ${L('Doing now')} | ${L('Not committed')} | ${L('Commits')} |`, '|---|---|---|---|---|---|');
   const cell = (t) => String(t == null ? '' : t).replace(/\|/g, '\\|').replace(/\s+/g, ' ');
   for (const r of p.members) lines.push(`| ${cell(r.role)} | ${cell(r.title)} | ${cell(r.stateLabel)} | ${cell(r.now || r.last)} | ${r.uncommitted ? r.uncommitted.length : 0} | ${r.commits || 0} |`);
-  if (p.ledger && (p.ledger.workers.length || p.ledger.tasks.length)) {
+  if (p.ledger && (p.ledger.workers.length || p.ledger.tasks.length || (p.ledger.old || []).length)) {
     lines.push('', `### ${L('Workers and tasks')}`);
     for (const w of p.ledger.workers) lines.push(`- ${w.name}${w.role ? ` (${w.role})` : ''} · ${w.model} · ${w.state}${w.handoff ? ' · ' + L('Handoff') + ': `' + w.handoff + '`' : ''}`);
-    for (const t of p.ledger.tasks) lines.push(`- ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' · `' + t.handoff + '`' : ''}`);
+    for (const t of [...p.ledger.tasks, ...(p.ledger.old || [])]) lines.push(`- ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' · `' + t.handoff + '`' : ''}`);
   }
   const T = p.tasks;
   if (T && T.file) {
@@ -2713,7 +2720,7 @@ function boardHtml(webview) {
   details.more > summary { cursor: pointer; color: var(--vscode-descriptionForeground); font-size: 12.5px; padding: 4px 2px; }
   .wlist { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
   .wk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); max-width: 100%; }
-  .wk.closedw { opacity: .55; }
+  .oldtasks > summary { cursor: pointer; margin: 6px 0 2px; color: var(--vscode-descriptionForeground); font-size: 12px; }
   .hf { cursor: pointer; font-family: var(--vscode-editor-font-family); font-size: 12px; color: var(--vscode-textLink-foreground); white-space: nowrap; }
   .hf:hover { text-decoration: underline; }
   .warnbox { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 9%, transparent); }
@@ -2939,17 +2946,20 @@ function boardHtml(webview) {
     if (p.ledger) {
       const L0 = p.ledger;
       h += foldHead('orch', esc(S.orchTitle) + '<span class="count">' + L0.open + '</span>', S.orchTip);
-      if (!L0.workers.length && !L0.tasks.length) h += '<div class="muted">' + esc(S.orchNone) + '</div>';
+      if (!L0.workers.length && !L0.tasks.length && !L0.old.length) h += '<div class="muted">' + esc(S.orchNone) + '</div>';
       else {
         const hf = (f, shown) => (f ? '<span class="hf" data-act="openHandoff" data-path="' + esc(f) + '" title="' + esc(S.openFileTip + '\\n' + f) + '">' + esc(base(shown || f)) + '</span>' : '');
-        h += '<div class="wlist">' + L0.workers.filter((w) => whoOk(w.name)).map((w) => '<span class="wk' + (w.closed ? ' closedw' : '') + '">'
+        const item = (t) => '<div class="item ' + esc(t.status) + '">' + mk(t.status) + '<div style="min-width:0"><div class="ttl">' + esc(t.title) + whoChip(t.who) + '</div>'
+          + (t.result || t.handoff ? '<div class="sub">' + esc(t.result) + (t.handoff ? (t.result ? ' · ' : '') + esc(S.handoff) + ' ' + hf(t.handoff, t.handoffShown) : '') + '</div>' : '')
+          + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + '</span></div>';
+        const wks = L0.workers.filter((w) => whoOk(w.name));
+        if (wks.length) h += '<div class="wlist">' + wks.map((w) => '<span class="wk">'
           + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : '<b>' + esc(w.name) + '</b>')
           + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '<span class="muted">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + '</span>' + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
-        for (const t of L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who))) {
-          h += '<div class="item ' + esc(t.status) + '">' + mk(t.status) + '<div style="min-width:0"><div class="ttl">' + esc(t.title) + whoChip(t.who) + '</div>'
-            + (t.result || t.handoff ? '<div class="sub">' + esc(t.result) + (t.handoff ? (t.result ? ' · ' : '') + esc(S.handoff) + ' ' + hf(t.handoff, t.handoffShown) : '') + '</div>' : '')
-            + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + '</span></div>';
-        }
+        else if (!L0.workers.length) h += '<div class="muted">' + esc(S.noOpenWorkers) + '</div>';
+        for (const t of L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who))) h += item(t);
+        const olds = L0.old.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who));
+        if (olds.length) h += '<details class="oldtasks"><summary>' + esc(String(S.oldTasks).replace('{0}', L0.oldTotal)) + '</summary>' + olds.map(item).join('') + '</details>';
       }
       h += '</div>';
     }
@@ -3361,7 +3371,7 @@ function sessionsPayload() {
     newSessionTip: cfg().newSessionTool === 'codex' ? L('New Codex chat (to switch to Claude Code: … menu at the top of this view)') : L('New Claude Code session (to switch to Codex: … menu at the top of this view)'),
     // "열린 세션" = 지금 프로세스가 떠 있는 세션(작업 중·기다림·쉼). 작업 중인 것만 세는 숫자가 아니다
     // 숫자는 화면 쪽에서 채운다 → 자리표시자를 그대로 넘겨 번역 함수가 건드리지 않게 한다
-    orch: L('Orchestration'), orchOnWord: L('On'), orchOffWord: L('Off'),
+    orch: L('Orchestration'),
     orchTip: L("Orchestration in this group: the group's lead opens worker sessions by itself (up to {0} at a time). Click to turn it on or off.", orchCfg().maxWorkers),
     orchNoLead: L('Choose a lead for this group first: only the lead opens workers.'),
     orchWorkers: L('Workers open: {0}', '{0}'),
@@ -3652,13 +3662,12 @@ function sessionsHtml(webview) {
   .btn svg { flex-shrink: 0; }
   /* 그룹 오케스트레이션 스위치(그룹 첫 줄): 켜짐은 초록 바탕에 손잡이 오른쪽 + "켜짐", 꺼짐은 회색에 왼쪽 + 흐린 "꺼짐"(아이콘 모양만으로는 티가 안 났다) */
   /* 좁은 창에서 안내 글이 스위치 글자를 눌러 "오케스트레이션"이 세 줄로 깨졌다: 스위치는 줄지 않고, 안내 글이 자리가 없으면 아랫줄로 내려간다 */
-  .orchrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 2px 8px 4px 30px; font-size: 12px; }
   .orchsw { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-foreground); font: inherit; cursor: pointer; }
   .orchsw:hover { background: var(--vscode-toolbar-hoverBackground); }
   .orchsw:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .orchsw[disabled] { cursor: default; opacity: .6; }
-  .orchrow .muted { color: var(--vscode-descriptionForeground); }
-  .otag { flex-shrink: 0; font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 3px; color: #fff; background: var(--vscode-charts-green, #3fb950); }
+  .orchsw.mini { height: 20px; padding: 0 4px; gap: 4px; font-size: 11.5px; }
+  details.team > summary .gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sw { position: relative; flex-shrink: 0; box-sizing: border-box; width: 26px; height: 14px; border-radius: 7px; border: 1.5px solid var(--vscode-descriptionForeground, #8b8b8b); transition: background .15s, border-color .15s; }
   .sw::after { content: ''; position: absolute; top: 1.5px; left: 1.5px; width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-descriptionForeground, #8b8b8b); transition: left .15s; }
   .orchsw[aria-pressed="true"] .sw { background: var(--vscode-charts-green, #3fb950); border-color: var(--vscode-charts-green, #3fb950); }
@@ -3852,11 +3861,10 @@ function sessionsHtml(webview) {
       const key = 'team:' + t.id;
       const open = needle ? rows.length > 0 : saved.open[key] !== false;
       h += '<details class="grp team" data-key="' + esc(key) + '"' + (open ? ' open' : '') + '><summary title="' + esc(String(strings.teamTip || '').replace('{0}', t.total)) + '"><span class="chev">›</span>'
-        + '<span class="gicon">' + teamIcon + '</span>' + (t.waiting ? '<span class="bell"></span>' : '') + '<span class="gname">' + esc(t.name) + '</span>' + (t.orch ? '<span class="otag" title="' + esc(strings.orchTip) + '">' + esc(strings.orch) + '</span>' : '') + '<span class="gdesc">' + esc(t.desc) + '</span>'
+        + '<span class="gicon">' + teamIcon + '</span>' + (t.waiting ? '<span class="bell"></span>' : '') + '<span class="gname">' + esc(t.name) + '</span>' + '<span class="gdesc">' + esc(t.desc) + '</span>'
+        + '<button class="orchsw mini" data-act="orchGroup" data-team="' + esc(t.id) + '" aria-pressed="' + (t.orch ? 'true' : 'false') + '" title="' + esc(t.hasLead || t.orch ? strings.orchTip + (t.orch ? '\\n' + String(strings.orchWorkers || '').replace('{0}', t.workers) : '') : strings.orchNoLead) + '" aria-label="' + esc(strings.orch) + '"><span class="sw"></span>' + (t.orch && t.workers ? '<b>' + esc(t.workers) + '</b>' : '') + '</button>'
         + '<span class="tacts">' + sbtn('renameGroup', strings.renameGroup, pencilIcon, t.id) + sbtn('deleteGroup', strings.deleteGroup, trashIcon, t.id) + '</span>'
         + sbtn('board', strings.openBoard, boardIcon, t.id) + '</summary>'
-        + '<div class="orchrow"><button class="orchsw" data-act="orchGroup" data-team="' + esc(t.id) + '" aria-pressed="' + (t.orch ? 'true' : 'false') + '" title="' + esc(t.hasLead || t.orch ? strings.orchTip : strings.orchNoLead) + '"><span class="sw"></span><span>' + esc(strings.orch) + ' <b>' + esc(t.orch ? strings.orchOnWord : strings.orchOffWord) + '</b></span></button>'
-        + (t.orch ? '<span class="muted">' + esc(String(strings.orchWorkers || '').replace('{0}', t.workers)) + '</span>' : (t.hasLead ? '' : '<span class="muted">' + esc(strings.orchNoLead) + '</span>')) + '</div>'
         + (rows.length ? rows.map((r) => row(r, false)).join('') : '<div class="msg">' + esc(strings.teamEmpty) + '</div>') + '</details>';
     }
     if ((p.teams || []).length && mine.length) h += '<div class="sect">' + esc(strings.thisFolder) + '</div>';

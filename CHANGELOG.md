@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.52.7
+
+- **Orchestration switch on the group's first line.** The switch used to sit on a second line under the group name, with the number of open workers next to it. It now sits on the group row itself, on the right: green when on, with the number of open workers next to it when there are any (the tooltip says the rest). The group name no longer wraps onto two lines.
+- **"Workers and tasks" stays short.** The board showed the last 12 workers, closed ones included, and the last 20 tasks, so the section kept growing. It now shows only the workers that are open (a closed worker's result and handoff file are still on its task), the tasks still in progress or blocked and those that changed today; tasks finished before today fold under "Earlier tasks (n)". The task list file itself keeps everything.
+
 ## 0.52.6
 
 - **The lead is told when the leader guide changed.** A lead's conversation keeps the `wt-orch help` text it read first, so after an update it kept following the old rules until someone sent it the new ones. `wt-orch help` now records which version of the guide the session read, and the lead commands (open, role, assign, list, close) print one line asking the lead to read `wt-orch help` again when the guide has changed since then (or was never read). Worker reports do not show it.
