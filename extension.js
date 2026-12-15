@@ -3667,10 +3667,10 @@ function sessionsHtml(webview) {
   .orchsw[disabled] { cursor: default; opacity: .6; }
   .orchsw.mini { height: 20px; padding: 0 4px; gap: 4px; font-size: 11.5px; }
   details.team > summary .gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .sw { position: relative; flex-shrink: 0; box-sizing: border-box; width: 26px; height: 14px; border-radius: 7px; border: 1.5px solid var(--vscode-descriptionForeground, #8b8b8b); transition: background .15s, border-color .15s; }
-  .sw::after { content: ''; position: absolute; top: 1.5px; left: 1.5px; width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-descriptionForeground, #8b8b8b); transition: left .15s; }
+  .sw { position: relative; flex-shrink: 0; box-sizing: border-box; width: 28px; height: 16px; border-radius: 8px; border: 1px solid var(--vscode-descriptionForeground, #8b8b8b); transition: background .15s, border-color .15s; }
+  .sw::after { content: ''; position: absolute; top: 50%; left: 2px; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--vscode-descriptionForeground, #8b8b8b); transition: left .15s; }
   .orchsw[aria-pressed="true"] .sw { background: var(--vscode-charts-green, #3fb950); border-color: var(--vscode-charts-green, #3fb950); }
-  .orchsw[aria-pressed="true"] .sw::after { left: 13.5px; background: #fff; }
+  .orchsw[aria-pressed="true"] .sw::after { left: 14px; background: #fff; }
   .orchsw[aria-pressed="true"] b { color: var(--vscode-charts-green, #3fb950); }
   .orchsw[aria-pressed="false"] { color: var(--vscode-descriptionForeground); }
   .spacer { flex: 1; }
@@ -3861,8 +3861,8 @@ function sessionsHtml(webview) {
       const open = needle ? rows.length > 0 : saved.open[key] !== false;
       h += '<details class="grp team" data-key="' + esc(key) + '"' + (open ? ' open' : '') + '><summary title="' + esc(String(strings.teamTip || '').replace('{0}', t.total)) + '"><span class="chev">›</span>'
         + '<span class="gicon">' + teamIcon + '</span>' + (t.waiting ? '<span class="bell"></span>' : '') + '<span class="gname">' + esc(t.name) + '</span>' + '<span class="gdesc">' + esc(t.desc) + '</span>'
-        + '<button class="orchsw mini" data-act="orchGroup" data-team="' + esc(t.id) + '" aria-pressed="' + (t.orch ? 'true' : 'false') + '" title="' + esc(t.hasLead || t.orch ? strings.orchTip + (t.orch ? '\\n' + String(strings.orchWorkers || '').replace('{0}', t.workers) : '') : strings.orchNoLead) + '" aria-label="' + esc(strings.orch) + '"><span class="sw"></span>' + (t.orch && t.workers ? '<b>' + esc(t.workers) + '</b>' : '') + '</button>'
         + '<span class="tacts">' + sbtn('renameGroup', strings.renameGroup, pencilIcon, t.id) + sbtn('deleteGroup', strings.deleteGroup, trashIcon, t.id) + '</span>'
+        + '<button class="orchsw mini" data-act="orchGroup" data-team="' + esc(t.id) + '" aria-pressed="' + (t.orch ? 'true' : 'false') + '" title="' + esc(t.hasLead || t.orch ? strings.orchTip + (t.orch ? '\\n' + String(strings.orchWorkers || '').replace('{0}', t.workers) : '') : strings.orchNoLead) + '" aria-label="' + esc(strings.orch) + '">' + (t.orch && t.workers ? '<b>' + esc(t.workers) + '</b>' : '') + '<span class="sw"></span></button>'
         + sbtn('board', strings.openBoard, boardIcon, t.id) + '</summary>'
         + (rows.length ? rows.map((r) => row(r, false)).join('') : '<div class="msg">' + esc(strings.teamEmpty) + '</div>') + '</details>';
     }

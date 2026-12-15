@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.9
+
+- **The orchestration switch draws straight.** Its knob sat high and off-center at some zoom levels (half-pixel sizes), and the switch moved sideways from group to group because the worker count came after it and the rename and delete buttons appeared before it on hover. The switch now uses whole-pixel sizes with a centered knob, the count sits to its left, and the hover buttons come before it, so switches line up down the list.
+
 ## 0.52.8
 
 - **One button fewer on session rows.** A session with no changed files in the window showed a "Load this session's changed files" button among its row buttons; the row had too many buttons, so it is gone. Sessions that changed files keep "Review all changes" and "Show changed files".
