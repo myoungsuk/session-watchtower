@@ -3,6 +3,7 @@
 ## 0.58.7
 
 - **Going back to your tab no longer loses to Claude Code's own focus check.** Right after opening a tab, Claude Code checks for up to a second whether the tab is still in front and, if so, brings it to the front again. When the worker started quickly, Watchtower went back to your tab inside that second and the check then put the worker tab back in front. Watchtower now waits until that second is over before going back.
+- **Workers get the lead's permission mode even when the lead's mode was set long ago.** When the lead's tab has no saved mode, Watchtower reads the last mode from the lead's conversation log, but it only looked at the last 512 KB. A mode is written only on lines you type, so after a lot of tool output the lead's mode was further back, the worker got no mode, and after a window reload Claude Code resumed a worktree worker that was in the middle of a task in *Manual* mode. Watchtower now reads back through the whole log until it finds the mode.
 - **When the worker tab you are reading is closed, you land on the tab you were on before it, not on a worker you never looked at.** VS Code shows the most recently used tab when the front tab closes, and a worker opened a moment earlier counts as recently used because it was briefly in front. If closing a worker would show such a worker tab, Watchtower goes one tab further back.
 
 ## 0.58.6

@@ -4518,11 +4518,21 @@ function leaderPermissionMode(leader) {
   try {
     const fd = fs.openSync(f, 'r');
     try {
-      const size = fs.fstatSync(fd).size;
-      const buf = Buffer.alloc(Math.min(size, 512 * 1024));
-      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
-      const all = [...buf.toString('utf8').matchAll(/"permissionMode":"([A-Za-z]+)"/g)];
-      return all.length ? all[all.length - 1][1] : '';
+      // 끝에서부터 512KB씩 앞으로 읽는다: 모드는 사람이 쓴 줄에만 있어, 큰 도구 출력이 이어지면 마지막 모드가 한참 앞에 있다.
+      // 조각 경계에 걸친 글을 놓치지 않게 앞 조각에 뒤 조각의 첫 64자를 붙여 본다
+      let end = fs.fstatSync(fd).size;
+      let next = '';
+      while (end > 0) {
+        const start = Math.max(0, end - 512 * 1024);
+        const buf = Buffer.alloc(end - start);
+        fs.readSync(fd, buf, 0, buf.length, start);
+        const text = buf.toString('latin1') + next;
+        const all = [...text.matchAll(/"permissionMode":"([A-Za-z]+)"/g)];
+        if (all.length) return all[all.length - 1][1];
+        next = text.slice(0, 64);
+        end = start;
+      }
+      return '';
     } finally { fs.closeSync(fd); }
   } catch { return ''; }
 }

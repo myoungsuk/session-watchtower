@@ -204,6 +204,8 @@ test('대장마다 3개까지만 연다. 다른 대장의 장부는 따로다', 
   const leaderLog = path.join(projDir, LEADER + '.jsonl');
   const said = (mode) => fs.appendFileSync(leaderLog, JSON.stringify({ type: 'user', sessionId: LEADER, cwd: project, permissionMode: mode, message: { role: 'user', content: 'x' } }) + '\n');
   said('acceptEdits');
+  // 모드는 사람이 쓴 줄에만 있다. 그 뒤로 큰 도구 출력이 이어져 마지막 모드가 기록 끝에서 한참 앞(512KB 넘게)에 있어도 찾는다
+  fs.appendFileSync(leaderLog, JSON.stringify({ type: 'user', sessionId: LEADER, cwd: project, message: { role: 'user', content: [{ type: 'tool_result', content: '가'.repeat(400 * 1024) }] } }) + '\n');
   assert.match((await run(['open', '--model', 'opus', '--title', '넷째', '--task', ' '], LEADER)).err, /give the task in one line/, '빈 할 일은 열기 전에 막는다');
   let r0 = await run(['open', '--model', 'opus', '--title', '검토 일꾼', '--task', '설정 검토'], LEADER);
   assert.strictEqual(r0.code, 0, r0.err);
