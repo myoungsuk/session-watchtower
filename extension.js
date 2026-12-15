@@ -108,6 +108,7 @@ function workerOpts(extra) {
     otherListDays: otherListDays(),
     pinned: Object.fromEntries(pinned),
     workspaceDirs: (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath),
+    tallySids: loadGroups().groups.flatMap((g) => Object.keys(g.members)), // 그룹 구성원은 닫혀 있어도 토큰을 센다(열린 세션은 늘 센다)
     ...extra,
   };
 }
@@ -3153,7 +3154,7 @@ class Provider {
     if (el.t === 'session') {
       const kids = el.s.files.map((f) => ({ t: 'file', s: el.s, f }));
       for (const c of el.s.unresolved) kids.push({ t: 'unresolved', s: el.s, c });
-      if (!kids.length) kids.push({ t: 'info', label: L('No changed files yet'), key: el.s.sid });
+      if (!kids.length) kids.push({ t: 'info', label: L('No changed files in the last {0}', spanLong(cfg().lookbackHours)), key: el.s.sid });
       return kids;
     }
     if (el.t === 'file') return el.f.changes.map((c, i) => ({ t: 'change', s: el.s, f: el.f, c, i }));
@@ -3333,11 +3334,18 @@ function sessionRow(s, tabs, team) {
   const ctx = cfg().contextSize ? contextGauge(s.context) : null; // 설정 contextSize를 끄면 상태 표시줄의 대화 크기도 줄 설명의 크기도 없다
   return {
     team: team ? team.id : '', role, roleFromBoard, lead,
-    sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
+    sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + (s.tokens ? '\n' + tokensTip(s.tokens) : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
     files: m ? m.files.length : 0, add, del, now: [subText(s, st), nowText(s, st)].filter(Boolean).join(' · '), folder: inWorkspace(s) ? '' : s.project || '', worktree: s.worktree || '',
     overlap: m ? m.files.filter((f) => f.overlap).length : 0,
     ctx,
   };
+}
+
+// 세션이 시작부터 쓴 토큰(하위 에이전트 포함). 새로 읽은 몫에는 캐시에 새로 쓴 몫도 넣는다
+function tokNum(x) { return x >= 1e6 ? +(x / 1e6).toFixed(1) + 'M' : x >= 1000 ? Math.round(x / 1000) + 'k' : String(x); }
+function tokensTip(t, n) {
+  const what = n == null ? L('Tokens since the session started (subagents included)') : L('Tokens of the {0} session(s) shown in this group, since each started', n);
+  return what + ': ' + L('{0} new input · {1} read from cache · {2} output', tokNum(t.input + t.cacheWrite), tokNum(t.cacheRead), tokNum(t.output)) + (t.partial ? ' ' + L('(still counting)') : '');
 }
 
 // 대화 크기(상태 표시줄의 대화 크기 항목): 마지막 응답에 들어간 토큰 ÷ 자동 압축 기준(Claude는 settings의 autoCompactWindow, Codex는 모델 문맥 창)
@@ -3425,8 +3433,12 @@ function sessionsPayload() {
   const free = (s) => !teamOf.has(s.sid);
   const teams = teamList.map((g) => {
     const items = all.filter((s) => teamOf.get(s.sid) === g);
+    const counted = items.filter((s) => s.tokens);
+    const tok = counted.reduce((a, s) => ({ input: a.input + s.tokens.input, cacheWrite: a.cacheWrite + s.tokens.cacheWrite, cacheRead: a.cacheRead + s.tokens.cacheRead, output: a.output + s.tokens.output, partial: a.partial || s.tokens.partial }), { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, partial: false });
+    const tokAll = tok.input + tok.cacheWrite + tok.cacheRead + tok.output;
     return {
-      id: g.id, name: g.name, desc: groupDescription(items, false), waiting: items.some((s) => s.alive && s.status === 'waiting'),
+      id: g.id, name: g.name, desc: [groupDescription(items, false), tokAll ? L('{0} tokens', tokNum(tokAll)) : ''].filter(Boolean).join(' · '),
+      tokTip: tokAll ? tokensTip(tok, counted.length) : '', waiting: items.some((s) => s.alive && s.status === 'waiting'),
       orch: !!g.orch, hasLead: !!leadOf(g), workers: g.orch && leadOf(g) ? orch.openWorkers(orch.readLedger(leadOf(g), HOME)).length : 0,
       total: Object.keys(g.members).length, rows: items.map((s) => sessionRow(s, tabs, g)).sort((a, b) => Number(b.lead) - Number(a.lead)), // 대장을 맨 위에
     };
@@ -3868,7 +3880,7 @@ function sessionsHtml(webview) {
       shown += rows.length;
       const key = 'team:' + t.id;
       const open = needle ? rows.length > 0 : saved.open[key] !== false;
-      h += '<details class="grp team" data-key="' + esc(key) + '"' + (open ? ' open' : '') + '><summary title="' + esc(String(strings.teamTip || '').replace('{0}', t.total)) + '"><span class="chev">›</span>'
+      h += '<details class="grp team" data-key="' + esc(key) + '"' + (open ? ' open' : '') + '><summary title="' + esc(String(strings.teamTip || '').replace('{0}', t.total) + (t.tokTip ? '\\n' + t.tokTip : '')) + '"><span class="chev">›</span>'
         + '<span class="gicon">' + teamIcon + '</span>' + (t.waiting ? '<span class="bell"></span>' : '') + '<span class="gname">' + esc(t.name) + '</span>' + '<span class="gdesc">' + esc(t.desc) + '</span>'
         + '<span class="tacts">' + sbtn('renameGroup', strings.renameGroup, pencilIcon, t.id) + sbtn('deleteGroup', strings.deleteGroup, trashIcon, t.id) + '</span>'
         + '<button class="orchsw mini" data-act="orchGroup" data-team="' + esc(t.id) + '" aria-pressed="' + (t.orch ? 'true' : 'false') + '" title="' + esc(t.hasLead || t.orch ? strings.orchTip + (t.orch ? '\\n' + String(strings.orchWorkers || '').replace('{0}', t.workers) : '') : strings.orchNoLead) + '" aria-label="' + esc(strings.orch) + '">' + (t.orch && t.workers ? '<b>' + esc(t.workers) + '</b>' : '') + '<span class="sw"></span></button>'

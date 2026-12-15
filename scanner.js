@@ -558,6 +558,68 @@ const ctxCache = new Map(); // 기록 파일 → { size, mtimeMs, value }
 const compactBaseMemo = new Map(); // 기록 파일 → { ts, base } 압축 하나에 한 번만 뒤로 읽는다(압축 뒤 첫 답 전까지 파일이 계속 바뀌어도 다시 읽지 않게)
 const BASE_BACK_STEPS = [4 * 1024 * 1024, 32 * 1024 * 1024]; // 압축 사이 기록은 중앙값 3.1MB, 최대 24MB(95번 최근 7일 217번)
 
+// ---------- 토큰 집계: 세션이 시작부터 쓴 토큰(응답마다 한 번, 하위 에이전트 기록 포함) ----------
+const TALLY_BUDGET = 32 * 1024 * 1024; // scan 한 번에 집계로 더 읽는 양(처음 세는 큰 기록은 여러 번에 나눠 읽는다)
+const TALLY_KEEP_MS = 14 * 86400e3;
+
+function newTally() {
+  return { ino: 0, off: 0, size: 0, i: 0, cw: 0, cr: 0, o: 0, id: '', u: null, seen: 0 };
+}
+
+// 한 응답이 여러 줄(생각·글·도구)로 나뉘어 같은 usage가 되풀이된다: 같은 응답이면 앞 줄 값을 빼고 마지막 값만 남긴다
+function tallyLine(t, line) {
+  let o;
+  try { o = JSON.parse(line.toString('utf8')); } catch { return; }
+  if (!o || o.type !== 'assistant' || !o.message) return; // 하위 에이전트 결과(toolUseResult)의 usage는 그 에이전트 기록에서 센다
+  const u = o.message.usage;
+  if (!u || typeof u !== 'object') return;
+  const n = (k) => (typeof u[k] === 'number' && u[k] > 0 ? u[k] : 0);
+  const v = [n('input_tokens'), n('cache_creation_input_tokens'), n('cache_read_input_tokens'), n('output_tokens')];
+  if (!(v[0] + v[1] + v[2] + v[3])) return; // 오류 안내처럼 0으로 적힌 응답
+  const id = typeof o.message.id === 'string' ? o.message.id : '';
+  if (id && id === t.id && t.u) { t.i -= t.u[0]; t.cw -= t.u[1]; t.cr -= t.u[2]; t.o -= t.u[3]; }
+  t.i += v[0]; t.cw += v[1]; t.cr += v[2]; t.o += v[3];
+  t.id = id;
+  t.u = v;
+}
+
+// 기록 파일 하나를 지난번 위치(off)부터 이어 센다. 반환: 읽은 바이트
+function tallyFile(t, file, budget) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return 0; }
+  try {
+    const stat = fs.fstatSync(fd);
+    if ((t.ino && stat.ino !== t.ino) || stat.size < t.off) Object.assign(t, newTally()); // 다른 파일로 바뀜·줄어듦: 처음부터
+    t.ino = stat.ino;
+    t.size = stat.size;
+    if (budget <= 0) return 0;
+    let pos = t.off;
+    let read = 0;
+    let carry = null;
+    const buf = Buffer.allocUnsafe(CHUNK);
+    while (pos < stat.size) {
+      const n = fs.readSync(fd, buf, 0, Math.min(CHUNK, stat.size - pos), pos);
+      if (n <= 0) break;
+      read += n;
+      const chunk = carry ? Buffer.concat([carry, buf.subarray(0, n)]) : buf.subarray(0, n);
+      let start = 0;
+      let idx;
+      while ((idx = chunk.indexOf(NL, start)) !== -1) {
+        const line = chunk.subarray(start, idx);
+        if (line.indexOf(K_ASSISTANT) >= 0 && line.indexOf(K_USAGE) >= 0) tallyLine(t, line);
+        start = idx + 1;
+      }
+      carry = start < chunk.length ? Buffer.from(chunk.subarray(start)) : null;
+      pos += n;
+      t.off = pos - (carry ? carry.length : 0);
+      if (read >= budget && start > 0) break; // 몫을 다 썼고 줄 하나는 끝냈다: 나머지는 다음 scan에
+    }
+    return read;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function claudeCtxOf(o) {
   if (!o || o.type !== 'assistant' || o.isSidechain) return null;
   const u = o.message && o.message.usage;
@@ -2187,27 +2249,29 @@ function deserializeState(o) {
   return { ...o, pendingBash: new Map(o.pendingBash || []), seenSha: new Set(o.seenSha || []), changes: o.changes || [], commits: o.commits || [], commitWins: o.commitWins || [] };
 }
 
-function loadCache(file, files) {
+function loadCache(file, files, tallies) {
   if (!file) return;
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!data || data.v !== CACHE_VERSION || !Array.isArray(data.files)) return;
     for (const o of data.files) if (o && o.file && !files.has(o.file)) files.set(o.file, deserializeState(o));
+    if (tallies && Array.isArray(data.tallies)) for (const [f, t] of data.tallies) if (f && t && !tallies.has(f)) tallies.set(f, { ...newTally(), ...t });
   } catch { /* 없거나 깨짐: 처음부터 읽음 */ }
 }
 
-function saveCache(file, states) {
+function saveCache(file, states, tallies) {
   if (!file) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = file + '.tmp-' + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify({ v: CACHE_VERSION, savedAt: Date.now(), files: states.map(serializeState) }));
+    fs.writeFileSync(tmp, JSON.stringify({ v: CACHE_VERSION, savedAt: Date.now(), files: states.map(serializeState), tallies: tallies || [] }));
     fs.renameSync(tmp, file);
   } catch { /* 저장 실패는 다음에 다시 */ }
 }
 
 function createModel() {
   const files = new Map();
+  const tallies = new Map(); // 기록 파일 → 토큰 집계(보는 기간과 상관없이 파일 처음부터)
   let disc = [];
   let lastDisc = 0;
   let lastLook = 0;
@@ -2220,7 +2284,7 @@ function createModel() {
   function ensureCache(opts) {
     if (cacheLoaded) return;
     cacheLoaded = true;
-    loadCache(opts.cacheFile, files);
+    loadCache(opts.cacheFile, files, tallies);
   }
 
   function titleOf(sid) {
@@ -2257,7 +2321,8 @@ function createModel() {
     if (!opts.cacheFile || !dirty) return;
     if (!force && Date.now() - lastSave < CACHE_SAVE_MS) return;
     const keep = new Set(disc.map((d) => d.file));
-    saveCache(opts.cacheFile, [...files.values()].filter((st) => keep.has(st.file)));
+    const keepTally = Date.now() - TALLY_KEEP_MS;
+    saveCache(opts.cacheFile, [...files.values()].filter((st) => keep.has(st.file)), [...tallies].filter(([, t]) => t.seen >= keepTally));
     lastSave = Date.now();
     dirty = false;
   }
@@ -2335,8 +2400,38 @@ function createModel() {
       const cut = here ? listSince : otherSince;
       return !!cut && s.lastActivity >= cut;
     });
+    bytes += tallySessions(sessions, registry, opts, t0);
     maybeSave(opts, !!opts.flush);
     return { sessions, stats: { ms: Date.now() - t0, files: disc.length, bytes } };
+  }
+
+  // 열린 세션과 지정한 세션(opts.tallySids, 예: 그룹 구성원)의 토큰: 본 기록과 하위 에이전트 기록을 처음부터 센다
+  function tallySessions(sessions, registry, opts, t0) {
+    const want = new Set([...registry.keys(), ...(Array.isArray(opts.tallySids) ? opts.tallySids : [])]);
+    let budget = Number(opts.tallyBudget) > 0 ? Number(opts.tallyBudget) : TALLY_BUDGET;
+    let bytes = 0;
+    for (const s of sessions) {
+      if (!want.has(s.sid) || s.agent === 'codex') continue;
+      let mainFile = null;
+      for (const st of files.values()) if (st.sid === s.sid && !st.sub && st.agent !== 'codex') { mainFile = st.file; break; }
+      if (!mainFile) continue;
+      let subs = [];
+      try { subs = fs.readdirSync(path.join(path.dirname(mainFile), s.sid, 'subagents')).filter((n) => n.endsWith('.jsonl')).map((n) => path.join(path.dirname(mainFile), s.sid, 'subagents', n)); } catch { subs = []; }
+      const tok = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, partial: false };
+      for (const f of [mainFile, ...subs]) {
+        let t = tallies.get(f);
+        if (!t) { t = newTally(); tallies.set(f, t); }
+        const n = tallyFile(t, f, budget);
+        budget -= n;
+        bytes += n;
+        if (n > 0) dirty = true;
+        t.seen = t0;
+        if (t.off < t.size) tok.partial = true;
+        tok.input += t.i; tok.cacheWrite += t.cw; tok.cacheRead += t.cr; tok.output += t.o;
+      }
+      s.tokens = tok;
+    }
+    return bytes;
   }
 
   // 읽은 상태 → 세션 목록. partial이면(읽는 도중) 아직 안 읽은 세션은 빼고 git 확인도 미룬다

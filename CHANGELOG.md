@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.0
+
+- **Tokens used per session and per group.** Hovering a session row shows the tokens it has used since it started, subagents included, in three parts: new input (cache writes included), input read again from the prompt cache, and output. Each reply is counted once, even though Claude Code writes one reply over several lines. A group's header shows the total of its sessions in the list, and hovering it shows the three parts, so a lead with workers can be compared with a few separate sessions. Open sessions and group members (even closed ones) are counted. A large log is read in parts in the background (32 MB per refresh) and marked *still counting* until done; the counts are kept, so later refreshes read only what was added. Codex sessions are not counted.
+- **"No changed files yet" said the wrong thing.** A session that changed files before the time range of the Changed files view still showed "No changed files yet". It now says "No changed files in the last 10 minutes" (or whatever the range is).
+
 ## 0.57.3
 
 - **Files that another session edited while a command ran are no longer shown as that command's changes.** The same thing as in 0.57.2 happened with edits that were not committed yet: when another session changed a file with its edit tool (or a Codex patch) during a long command, Claude Code recorded that file under the waiting command too. Now such a file is left out of the command's changes, unless the command names the file itself, in which case it stays because the command may really have changed it. Saved scan results are read again once after the update.

@@ -43,7 +43,9 @@ const peer = (ts, text) => ({ type: 'user', isMeta: true, origin: { kind: 'peer'
 const summary = (ts) => ({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.' }, cwd: project, timestamp: new Date(ts).toISOString() });
 fx.claudeSession(home, project, SID.w, [rec.user(project, now - 40 * MIN, 'Watch the other sessions every half hour'), rec.aiTitle(SID.w, 'Watcher'),
   rec.user(project, now - 8 * MIN, 'restart now'), rec.user(project, now - 7 * MIN, '[Request interrupted by user]'), summary(now - 6.5 * MIN),
-  rec.user(project, now - 6 * MIN, 'ship it'), say(now - 5.9 * MIN, 'Working on it'), say(now - 5.8 * MIN, '**Shipped.** All good\n\nDetails follow.')]);
+  rec.user(project, now - 6 * MIN, 'ship it'), say(now - 5.9 * MIN, 'Working on it'),
+  // 토큰 집계용 usage(세션 시작부터 센다)
+  (() => { const r = say(now - 5.8 * MIN, '**Shipped.** All good\n\nDetails follow.'); r.message.id = 'msg_w1'; r.message.usage = { input_tokens: 1200, cache_creation_input_tokens: 800, cache_read_input_tokens: 2500000, output_tokens: 3000 }; return r; })()]);
 fx.claudeSession(home, project, SID.d, [rec.user(project, now - 30 * MIN, 'Prepare the release'), rec.aiTitle(SID.d, 'Deployer'), say(now - 29 * MIN, '## Release prepared.'),
   peer(now - 28 * MIN, 'Another Claude session sent a message: check the logs'), say(now - 27 * MIN, 'Peer handled.'),
   rec.toolUse(project, now - 2 * MIN, 't_rel', 'Bash', { command: 'scripts/release.sh promote' })]);
@@ -121,6 +123,15 @@ test('그룹을 만들고 세션을 넣으면 세션 창 맨 위에 묶여 보�
   stub.state.pick = (items) => items.find((i) => i.label === 'Chatbot ops');
   web.send({ type: 'group', sid: SID.w });
   await waitFor(() => team('Chatbot ops') && team('Chatbot ops').rows.length === 1, '그룹에 들어감');
+  // 그룹 머리에 구성원이 시작부터 쓴 토큰 합, 마우스를 올리면 세 몫. 세션 줄 설명에도 세 몫
+  assert.match(team('Chatbot ops').desc, /2\.5M tokens/);
+  assert.match(team('Chatbot ops').tokTip, /^Tokens of the 1 session\(s\) shown in this group, since each started: 2k new input · 2\.5M read from cache · 3k output$/);
+  assert.match(team('Chatbot ops').rows[0].tip, /Tokens since the session started \(subagents included\): 2k new input · 2\.5M read from cache · 3k output/);
+  // 변경 파일 창: 바꾼 파일이 없는 세션은 "보는 기간 안에 없음"으로(전에 바꿨을 수 있으니 "아직"이라고 하지 않는다)
+  const tp = stub.trees['claudeSessionChanges.tree'].provider;
+  const flat = (els) => els.flatMap((e) => (e.t === 'cgroup' ? tp.getChildren(e) : [e]));
+  const outside = flat(tp.getChildren()).find((e) => e.t === 'session' && e.s.sid === SID.o);
+  assert.deepStrictEqual(tp.getChildren(outside).map((e) => e.label), ['No changed files in the last 24 hours']);
   assert.strictEqual(team('Chatbot ops').rows[0].team, team('Chatbot ops').id);
   assert.ok(!P().mine.some((r) => r.sid === SID.w), '그룹에 든 세션은 이 폴더 칸에 다시 나오지 않는다');
   assert.strictEqual(P().openHere, 4, '열린 세션 수는 그룹과 상관없이 이 폴더 기준(꺼진 Loner 빼고 넷: 12분 전에 끝난 Codex 대화는 쉼으로 센다)');

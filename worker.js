@@ -8,7 +8,7 @@ let lastSig = '';
 let promptIndex = null;
 
 function signature(sessions) {
-  return sessions.map((s) => `${s.sid}:${s.lastActivity}:${s.changes.length}:${s.status}:${s.waitingFor}:${s.statusSince}:${s.alive}:${s.title}:${s.activity ? s.activity.ts + (s.activity.done ? 'd' : 'p') : ''}:${(s.liveFiles || []).join(',')}:${(s.overlaps || []).length}:${s.subagents ? s.subagents.active : 0}`).join('|');
+  return sessions.map((s) => `${s.sid}:${s.lastActivity}:${s.changes.length}:${s.status}:${s.waitingFor}:${s.statusSince}:${s.alive}:${s.title}:${s.activity ? s.activity.ts + (s.activity.done ? 'd' : 'p') : ''}:${(s.liveFiles || []).join(',')}:${(s.overlaps || []).length}:${s.subagents ? s.subagents.active : 0}:${s.tokens ? s.tokens.input + s.tokens.cacheWrite + s.tokens.cacheRead + s.tokens.output + (s.tokens.partial ? 'p' : '') : ''}`).join('|');
 }
 
 parentPort.on('message', (msg) => {

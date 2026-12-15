@@ -441,6 +441,45 @@ test('셸 명령이 도는 동안 다른 세션이 Edit 도구로 고친 파일�
   assert.deepStrictEqual(kinds(find(r, PEER), a), ['edit'], '고친 세션에는 그대로');
 });
 
+test('토큰 집계: 세션 시작부터 쓴 토큰을 응답마다 한 번씩(같은 응답의 여러 줄은 한 번) 하위 에이전트까지 더한다', () => {
+  const dir = path.join(home, 'work', 'tokens');
+  fs.mkdirSync(dir, { recursive: true });
+  const T = Date.now();
+  const SID = '70ce0000-1111-4111-8111-000000000001';
+  const ans = (ts, id, u, extra) => ({ type: 'assistant', isSidechain: false, cwd: dir, timestamp: fx.iso(ts), message: { id, role: 'assistant', model: 'claude-x', content: [{ type: 'text', text: 'ok' }], usage: u }, ...extra });
+  const u = (i, cw, cr, o) => ({ input_tokens: i, cache_creation_input_tokens: cw, cache_read_input_tokens: cr, output_tokens: o });
+  const main = fx.claudeSession(home, dir, SID, [
+    rec.user(dir, T - 60000, 'Count my tokens'),
+    // 한 응답이 여러 줄(생각·글·도구)로 나뉘어 같은 usage가 되풀이된다: 마지막 값만 센다
+    ans(T - 59000, 'msg_a', u(10, 100, 1000, 1)),
+    ans(T - 58900, 'msg_a', u(10, 100, 1000, 5)),
+    ans(T - 50000, 'msg_b', u(20, 0, 2000, 7)),
+    // 하위 에이전트 결과에 붙은 usage는 그 에이전트 기록에서 세므로 여기서 세지 않는다
+    rec.toolResult(T - 40000, 'toolu_x', { totalTokens: 999999, usage: u(999, 999, 999, 999) }),
+    // 오류 안내처럼 0으로 적힌 응답
+    ans(T - 30000, 'msg_c', u(0, 0, 0, 0), { isApiErrorMessage: true }),
+    rec.apiCopy({ type: 'assistant', message: { id: 'msg_z', usage: u(5000, 5000, 5000, 5000) } }),
+  ]);
+  fx.subagentSession(home, dir, SID, 'agent-1', [ans(T - 45000, 'msg_s', u(3, 30, 300, 4), { isSidechain: true })]);
+  const opts = { ...base(), tallySids: [SID] };
+  const m = S.createModel();
+  let s = find(m.scan(opts), SID);
+  assert.deepStrictEqual(s.tokens, { input: 33, cacheWrite: 130, cacheRead: 3300, output: 16, partial: false });
+  // 기록이 늘면 늘어난 부분만 더한다
+  fs.appendFileSync(main, JSON.stringify(ans(T - 1000, 'msg_d', u(1, 2, 3, 4))) + '\n');
+  s = find(m.scan(opts), SID);
+  assert.deepStrictEqual(s.tokens, { input: 34, cacheWrite: 132, cacheRead: 3303, output: 20, partial: false });
+  // 대상이 아닌 세션(열려 있지 않고 지정도 안 됨)은 세지 않는다
+  assert.strictEqual(find(S.createModel().scan(base()), SID).tokens, undefined);
+  // 한 번에 읽을 양을 넘으면 나눠 읽고, 그동안은 partial로 표시한다
+  const m2 = S.createModel();
+  const small = { ...opts, tallyBudget: 300 };
+  let t = find(m2.scan(small), SID).tokens;
+  assert.strictEqual(t.partial, true, '아직 다 못 셈');
+  for (let i = 0; i < 50 && t.partial; i++) t = find(m2.scan(small), SID).tokens;
+  assert.deepStrictEqual(t, { input: 34, cacheWrite: 132, cacheRead: 3303, output: 20, partial: false });
+});
+
 test('Codex: 작업 폴더 밖 저장소의 파일을 파이썬으로 고친 명령도 찾고, 턴을 마친 대화는 90초를 기다리지 않고 바로 쉼', (t) => {
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('git 없음'); return; }
   // 실제로 본 모양(11-13): VS Code Codex 패널이 exec 안의 tools.exec_command로 파이썬을 돌려 다른 저장소의 파일을 고쳤다. workdir은 이 폴더
