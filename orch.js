@@ -306,10 +306,11 @@ function sizeText(z) {
 }
 
 // 이름·제목·세션 ID 앞부분으로 일꾼 찾기
-function findWorker(d, key, live) {
+function findWorker(d, key, live, closed) {
   const k = oneLine(key, 200);
   if (!k) return null;
-  const open = d.workers.filter((w) => !w.closedAt && !w.pending);
+  // closed: 닫힌 일꾼 중에서 찾는다(같은 이름이면 최근에 닫은 것)
+  const open = d.workers.filter((w) => !w.closedAt === !closed && !w.pending).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0));
   const hit = open.find((w) => w.sid === k || w.name === k || w.title === k)
     || (k.length >= 6 ? open.find((w) => w.sid.startsWith(k)) : null);
   if (hit) return hit;
@@ -483,6 +484,7 @@ Leader commands (run in the leader session):
   wt-orch close "<worker>" [--force] [--handoff <file> | --no-handoff]
       Close the worker's tab and take it out of the group (the task list keeps it). Refused while it is busy (unless --force) and while it has no handoff file
       (unless you give one or say --no-handoff). Its git worktree and branch are kept.
+      On a worker that is already closed, it only closes the tabs of it that are still open.
 Worker command (run in a worker session):
   wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>] [--title "<task, short>"] [--handoff <file>]
       Write the result of your task in the leader's task list, then tell the leader with SendMessage.
@@ -742,7 +744,15 @@ async function main(argv, env, home, io) {
   if (cmd === 'close') {
     const d = readLedger(me, home);
     const w = findWorker(d, pos[1], liveSessions(home));
-    if (!w) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
+    if (!w) {
+      // 이미 닫힌 일꾼: 남아 있는 탭만 닫는다(세션 목록에서 다시 연 탭 등)
+      const c = findWorker(d, pos[1], liveSessions(home), true);
+      if (!c) return fail(`no open worker "${pos[1] || ''}". Run "wt-orch list".`);
+      const r = await sendRequest({ v: 1, op: 'close', leader: me, worker: c.sid, leftover: true }, home);
+      if (!r.ok) return fail(r.error || 'could not close the tab');
+      out(`"${c.name}" was already closed. ${r.tabsLeft ? `${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand.` : r.tabs ? `Closed ${r.tabs} leftover tab${r.tabs > 1 ? 's' : ''}.` : 'No tab of it is open in this window.'}`);
+      return 0;
+    }
     const s = liveSessions(home).get(w.sid);
     if (s && (s.status === 'busy' || s.status === 'waiting') && !opt.force) return fail(`"${w.name}" is ${s.status}. Wait for it, or use --force.`);
     // 닫으면 그 대화에만 있던 판단이 사라진다: 인계 파일이 적혀 있거나, 대장이 적거나, 넘길 것이 없다고 밝혀야 닫는다
@@ -762,7 +772,7 @@ async function main(argv, env, home, io) {
       if (!dropped.length) return false;
       return undefined;
     });
-    out(`Closed "${w.name}".${r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no report and is now failed (closed without a report).` : ''}`);
+    out(`Closed "${w.name}".${r.tabsLeft ? ` (${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand, or run "wt-orch close" on it again.)` : r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no report and is now failed (closed without a report).` : ''}`);
     return 0;
   }
 

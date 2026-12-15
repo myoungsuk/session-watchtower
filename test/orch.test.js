@@ -38,6 +38,17 @@ function setStatus(sid, status) {
     if (d.sessionId === sid) fs.writeFileSync(f, JSON.stringify({ ...d, status }));
   }
 }
+// 탭 닫기 흉내: 닫은 탭은 목록에서 빠진다(keep이면 "닫았다"고만 답하고 남는다)
+function closingTabs(keep) {
+  const closed = [];
+  stub.vscode.window.tabGroups.close = async (t) => {
+    closed.push(t.label);
+    if (!keep) for (const g of stub.vscode.window.tabGroups.all) g.tabs = g.tabs.filter((x) => x !== t);
+    return true;
+  };
+  return closed;
+}
+const openTabs = () => stub.vscode.window.tabGroups.all.flatMap((g) => g.tabs);
 fx.claudeSession(home, project, LEADER, [{ type: 'user', sessionId: LEADER, cwd: project, message: { role: 'user', content: 'lead' } }, { type: 'custom-title', sessionId: LEADER, customTitle: '시험대장' }]);
 liveSession(LEADER, '시험대장');
 liveSession(MEMBER, '구성원');
@@ -196,9 +207,10 @@ test('close: 일하는 중이면 거절하고(--force 제외), 닫으면 탭을 
   assert.strictEqual(r.code, 1);
   assert.match(r.err, /is busy/);
   setStatus(worker1, 'idle');
-  stub.setTabs([[{ label: '조사 일꾼', viewType: 'mainThreadWebview-claudeVSCodePanel' }]]);
-  const closed = [];
-  stub.vscode.window.tabGroups.close = async (t) => { closed.push(t.label); return true; };
+  // 세션 목록에서 한 번 더 열면 같은 이름 탭이 둘이 된다: 둘 다 닫아야 한다
+  const panel = { label: '조사 일꾼', viewType: 'mainThreadWebview-claudeVSCodePanel' };
+  stub.setTabs([[panel, { ...panel }], [{ ...panel }]]);
+  const closed = closingTabs();
   r = await run(['close', '조사 일꾼'], LEADER);
   assert.strictEqual(r.code, 1, '인계 파일이 없으면 닫지 않는다');
   assert.match(r.err, /has no handoff file/);
@@ -210,13 +222,37 @@ test('close: 일하는 중이면 거절하고(--force 제외), 닫으면 탭을 
   assert.ok(groups().find((g) => g.id === 'gtest').members[worker1], '닫기 전에는 대장 그룹에 있다');
   r = await run(['close', '조사 일꾼', '--handoff', hf], LEADER);
   assert.strictEqual(r.code, 0, r.err);
-  assert.deepStrictEqual(closed, ['조사 일꾼']);
+  assert.deepStrictEqual(closed, ['조사 일꾼', '조사 일꾼', '조사 일꾼']);
+  assert.strictEqual(openTabs().length, 0, '같은 이름 탭이 모두 닫힌다');
+  assert.doesNotMatch(r.out, /not found|still open/);
   assert.ok(!groups().find((g) => g.id === 'gtest').members[worker1], '닫으면 대장 그룹에서도 빠진다');
   const w = orch.readLedger(LEADER, home).workers.find((x) => x.sid === worker1);
   assert.ok(w.closedAt > 0);
   r = await run(['list'], LEADER);
   assert.match(r.out, /Workers \(2\/3 open\)/);
   assert.match(r.out, /조사 일꾼 · sonnet · closed/);
+});
+
+test('close: 이미 닫힌 일꾼에 다시 하면 남은 탭만 닫고, 닫았다는 탭이 남아 있으면 그렇다고 알린다', async () => {
+  const panel = { label: '조사 일꾼', viewType: 'mainThreadWebview-claudeVSCodePanel' };
+  stub.setTabs([[panel, { label: 'README' }]]);
+  let closed = closingTabs();
+  let r = await run(['close', '조사 일꾼'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /"조사 일꾼" was already closed\. Closed 1 leftover tab\./);
+  assert.deepStrictEqual(closed, ['조사 일꾼']);
+  assert.deepStrictEqual(openTabs().map((t) => t.label), ['README'], '다른 탭은 건드리지 않는다');
+  r = await run(['close', '조사 일꾼'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /"조사 일꾼" was already closed\. No tab of it is open in this window\./);
+  // 닫기가 "닫았다"고 답해도 탭이 그대로면 사실대로 알린다
+  stub.setTabs([[panel]]);
+  closed = closingTabs(true);
+  r = await run(['close', '조사 일꾼'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /1 tab of it is still open: close it by hand\./);
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.sid === worker1);
+  assert.ok(w.closedAt > 0, '장부는 그대로 닫힘');
 });
 
 test('claude가 실패하면 이유를 돌려주고 잡아 둔 자리를 비운다', async () => {

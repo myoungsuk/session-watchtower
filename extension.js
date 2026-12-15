@@ -4447,9 +4447,23 @@ function joinLeaderGroup(leader, leaderTitle, worker, wanted) {
   });
 }
 
-function claudeTabOf(title) {
+function claudeTabsOf(titles) {
   const tabs = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).flatMap((g) => g.tabs || []);
-  return tabs.find((t) => t && t.input && typeof t.input.viewType === 'string' && CLAUDE_PANEL_RE.test(t.input.viewType) && tabLabelMatches(title, t.label)) || null;
+  return tabs.filter((t) => t && t.input && typeof t.input.viewType === 'string' && CLAUDE_PANEL_RE.test(t.input.viewType) && titles.some((x) => tabLabelMatches(x, t.label)));
+}
+
+// 일꾼 탭을 모두 닫는다: 세션 목록에서 한 번 더 열면 같은 대화 탭이 둘이 된다. 닫은 뒤 남은 탭을 다시 세어 사실대로 돌려준다
+async function closeWorkerTabs(w) {
+  const s = sessionBySid(w.sid);
+  const titles = [...new Set([s && s.title, w.title].filter(Boolean))];
+  let tabs = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const left = claudeTabsOf(titles);
+    if (!left.length) return { tabs, tabsLeft: 0 };
+    if (pass) await new Promise((r) => setTimeout(r, 300)); // 닫힌 탭이 목록에서 빠지기를 잠깐 기다린다
+    for (const t of pass ? claudeTabsOf(titles) : left) { try { if (await vscode.window.tabGroups.close(t)) tabs++; } catch { /* 이미 닫힌 탭 */ } }
+  }
+  return { tabs, tabsLeft: claudeTabsOf(titles).length };
 }
 
 // 대장 작업 폴더를 품은 창 폴더(대장이 그 아래 worktree에 들어가 있어도 일꾼은 창 폴더에서 시작한다. 패널은 창 폴더의 대화만 이어 연다)
@@ -4556,12 +4570,11 @@ function orchRole(id, req) {
 
 async function orchClose(id, req) {
   const d = orch.readLedger(req.leader, HOME);
-  const w = d.workers.find((x) => x.sid === req.worker && !x.closedAt);
-  if (!w) return orch.respond(id, HOME, { ok: false, error: 'no such open worker' });
-  const s = sessionBySid(w.sid);
-  const tab = claudeTabOf((s && s.title) || w.title);
-  let tabClosed = false;
-  if (tab) { try { tabClosed = await vscode.window.tabGroups.close(tab); } catch { tabClosed = false; } }
+  // leftover: 이미 닫힌 일꾼의 남은 탭만 닫는다(장부·그룹은 그대로)
+  const w = d.workers.find((x) => x.sid === req.worker && !x.closedAt === !req.leftover);
+  if (!w) return orch.respond(id, HOME, { ok: false, error: req.leftover ? 'no such closed worker' : 'no such open worker' });
+  const r = await closeWorkerTabs(w);
+  if (req.leftover) return orch.respond(id, HOME, { ok: true, ...r });
   orch.markClosed(req.leader, HOME, w.sid);
   // 닫은 일꾼은 대장 그룹에서도 뺀다: "꺼짐" 카드가 쌓이지 않게. 인계 파일과 맡긴 일은 장부("일꾼과 할 일")에 남는다
   updateGroups((gd) => {
@@ -4569,7 +4582,7 @@ async function orchClose(id, req) {
     if (!g || !g.members[w.sid]) return false;
     delete g.members[w.sid];
   });
-  return orch.respond(id, HOME, { ok: true, tabClosed: !!tabClosed });
+  return orch.respond(id, HOME, { ok: true, tabClosed: r.tabs > 0, ...r });
 }
 
 // 요청 받기: 대장 세션이 살아 있고 그 작업 폴더가 이 창에 열려 있을 때만 가져간다

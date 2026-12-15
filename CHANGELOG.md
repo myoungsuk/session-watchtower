@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.2
+
+- **Closing a worker closes all of its tabs.** Opening a worker again from the session list can make a second tab of the same conversation, and `wt-orch close` closed only one of them, so a tab stayed open while the lead was told it was closed. Now every tab of the worker is closed, the tabs are counted again afterwards, and if one is still open the lead is told so instead of *Closed*. Running `wt-orch close` again on a worker that is already closed closes only its leftover tabs; the task list stays as it was.
+
 ## 0.58.1
 
 - **A group's token total now includes its closed workers.** A worker leaves the group when the lead closes it, so 0.58.0 left the tokens of closed workers out of the group total and made a lead with workers look cheaper than it was. Workers that the lead's ledger still lists are now counted even when they are closed and older than the session list, and hovering the group header says how many closed workers are included.
