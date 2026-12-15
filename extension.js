@@ -4319,8 +4319,43 @@ function wakeHookEntry() {
     ? { type: 'command', shell: 'powershell', asyncRewake: true, timeout: WAKE_HOOK_TIMEOUT_S, command: `& '${shim}' hook-stop; exit $LASTEXITCODE` }
     : { type: 'command', asyncRewake: true, timeout: WAKE_HOOK_TIMEOUT_S, command: `"${shim}" hook-stop` };
 }
-// 훅을 넣거나(on) 뺀다. 바뀌었으면 true, 그대로면 false, 설정 파일을 읽을 수 없으면 { error }
-function setWakeHook(folder, on) {
+// asyncRewake를 아는 Claude Code(이 PC에 남은 가장 옛 판 2.1.327에 있음). 모르는 판은 이 훅을 기다리는 보통 Stop 훅으로 돌려
+// 일꾼이 기다릴 때까지 대장의 턴이 끝나지 않을 수 있다(추정). 그래서 판을 모르거나 더 옛 판이면 넣지 않는다
+const WAKE_HOOK_MIN_CLAUDE = '2.1.327';
+let claudeVersionFixed = null; // 시험용
+function claudeCodeVersion() {
+  if (claudeVersionFixed !== null) return claudeVersionFixed;
+  const ext = vscode.extensions && vscode.extensions.getExtension && vscode.extensions.getExtension('anthropic.claude-code');
+  return String((ext && ext.packageJSON && ext.packageJSON.version) || '');
+}
+function versionAtLeast(v, min) {
+  const a = String(v).split(/[.-]/).map(Number), b = String(min).split('.').map(Number);
+  if (!/^\d+\.\d+\.\d+/.test(String(v))) return false;
+  for (let i = 0; i < b.length; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
+  return true;
+}
+const wakeHookTooOld = () => (versionAtLeast(claudeCodeVersion(), WAKE_HOOK_MIN_CLAUDE) ? '' : L('The wake-up hook needs Claude Code {0} or later (this window has {1}). Update Claude Code, or let the lead keep using wt-orch watch.', WAKE_HOOK_MIN_CLAUDE, claudeCodeVersion() || '?'));
+// 훅에는 이 PC의 경로가 들어간다. 저장소에 올라가지 않게: git이 이미 그 파일을 추적하면 넣지 않고, 무시하지 않으면
+// 그 저장소의 .git/info/exclude(이 PC에만 있고 커밋되지 않음)에 한 줄 더한다. git 저장소가 아니면 할 일이 없다.
+// 돌려주는 값: { error } | { excluded: <exclude 파일> } | {}
+async function keepSettingsLocalOutOfGit(folder) {
+  const f = settingsLocalOf(folder);
+  if ((await runGit(folder, ['rev-parse', '--is-inside-work-tree'])) === null) return {};
+  if (fs.existsSync(f) && (await runGit(folder, ['ls-files', '--error-unmatch', '--', f])) !== null) return { error: L('git tracks {0}, so the hook (with a path on this computer) would be committed. Stop tracking it first (git rm --cached), then try again.', f) };
+  if ((await runGit(folder, ['check-ignore', '-q', '--no-index', '--', f])) !== null) return {};
+  const rel = String((await runGit(folder, ['rev-parse', '--git-path', 'info/exclude'])) || '').trim();
+  if (!rel) return { error: L('Could not make git ignore {0}, so nothing was changed.', f) };
+  const ex = path.resolve(folder, rel);
+  try {
+    let cur = '';
+    try { cur = fs.readFileSync(ex, 'utf8'); } catch { /* 없으면 새로 */ }
+    fs.mkdirSync(path.dirname(ex), { recursive: true });
+    fs.appendFileSync(ex, (cur && !cur.endsWith('\n') ? '\n' : '') + '**/.claude/settings.local.json\n');
+  } catch (e) { return { error: L('Could not make git ignore {0}, so nothing was changed.', f) }; }
+  return { excluded: ex };
+}
+// 훅을 넣거나(on) 뺀다. 바뀌었으면 true(넣을 때 git 무시 줄을 더했으면 { excluded }), 그대로면 false, 못 하면 { error }
+async function setWakeHook(folder, on) {
   const f = settingsLocalOf(folder);
   let d = {};
   try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return { error: L('Could not read {0}: {1}', f, String(e.message || e)) }; }
@@ -4329,6 +4364,13 @@ function setWakeHook(folder, on) {
   const stop = Array.isArray(hooks.Stop) ? hooks.Stop : [];
   const has = stop.some((x) => orch.WAKE_HOOK_RE.test(JSON.stringify(x)));
   if (has === on) return false;
+  let git = {};
+  if (on) {
+    const old = wakeHookTooOld();
+    if (old) return { error: old };
+    git = await keepSettingsLocalOutOfGit(folder);
+    if (git.error) return git;
+  }
   hooks.Stop = on ? [...stop, { hooks: [wakeHookEntry()] }] : stop.filter((x) => !orch.WAKE_HOOK_RE.test(JSON.stringify(x)));
   if (!hooks.Stop.length) delete hooks.Stop;
   d.hooks = hooks;
@@ -4340,20 +4382,21 @@ function setWakeHook(folder, on) {
     fs.renameSync(tmp, f);
   } catch (e) { return { error: String((e && e.message) || e) }; }
   if (on) installOrchShim();
-  return true;
+  return git.excluded ? { excluded: git.excluded } : true;
 }
 async function toggleWakeHook(ask) {
   const folder = mcpFolder();
   if (!folder) return vscode.window.showInformationMessage(L('Open a folder first; the new session works in it.'));
   const has = orch.wakeHookFor(folder, HOME);
   const what = L('Wake the lead automatically: Claude Code then watches the workers each time the lead\'s turn ends and wakes the lead when a worker waits for you or stalls. This adds a Stop hook to {0}.', settingsLocalOf(folder));
-  if (ask && has) return undefined;
+  if (ask && (has || wakeHookTooOld())) return undefined; // 스위치를 켤 때는 넣을 수 있을 때만 묻는다
   const add = L('Add the hook'), remove = L('Remove the hook');
   const pick = await vscode.window.showInformationMessage(has ? L('The lead wake-up hook is on for this folder. Remove it?') : what, ...(has ? [remove] : [add]));
   if (!pick) return undefined;
-  const r = setWakeHook(folder, !has);
+  const r = await setWakeHook(folder, !has);
   if (r && r.error) return vscode.window.showWarningMessage(r.error);
-  vscode.window.setStatusBarMessage(has ? L('The lead wake-up hook is off for this folder.') : L('The lead wake-up hook is on for this folder.'), 5000);
+  if (r && r.excluded) vscode.window.showInformationMessage(L('The lead wake-up hook is on for this folder. So that git does not commit it, {0} now has a line for .claude/settings.local.json.', r.excluded));
+  else vscode.window.setStatusBarMessage(has ? L('The lead wake-up hook is off for this folder.') : L('The lead wake-up hook is on for this folder.'), 5000);
   return undefined;
 }
 
@@ -6167,4 +6210,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { setWakeHook: (f, on) => setWakeHook(f, on), wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

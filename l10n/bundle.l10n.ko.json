@@ -564,5 +564,9 @@
   "Remove the hook": "훅 빼기",
   "The lead wake-up hook is on for this folder. Remove it?": "이 폴더에는 대장 깨우기 훅이 들어 있습니다. 뺄까요?",
   "The lead wake-up hook is off for this folder.": "이 폴더의 대장 깨우기 훅을 뺐습니다.",
-  "The lead wake-up hook is on for this folder.": "이 폴더에 대장 깨우기 훅을 넣었습니다."
+  "The lead wake-up hook is on for this folder.": "이 폴더에 대장 깨우기 훅을 넣었습니다.",
+  "The wake-up hook needs Claude Code {0} or later (this window has {1}). Update Claude Code, or let the lead keep using wt-orch watch.": "대장 깨우기 훅은 Claude Code {0} 이상에서만 넣습니다(이 창은 {1}). Claude Code를 올리거나, 대장이 계속 wt-orch watch를 쓰게 하세요.",
+  "git tracks {0}, so the hook (with a path on this computer) would be committed. Stop tracking it first (git rm --cached), then try again.": "git이 {0}을(를) 추적하고 있어 이 PC의 경로가 든 훅이 커밋됩니다. 먼저 추적을 끄고(git rm --cached) 다시 하세요.",
+  "Could not make git ignore {0}, so nothing was changed.": "git이 {0}을(를) 무시하게 만들지 못해 바꾸지 않았습니다.",
+  "The lead wake-up hook is on for this folder. So that git does not commit it, {0} now has a line for .claude/settings.local.json.": "이 폴더에 대장 깨우기 훅을 넣었습니다. git이 커밋하지 않게 {0}에 .claude/settings.local.json 줄을 더했습니다."
 }

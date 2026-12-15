@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.57.1
+
+- **The wake-up hook is added only where it is safe.** It needs a Claude Code that knows `asyncRewake` (2.1.327 or later). With an older or unknown version the command says so and changes nothing, and switching orchestration on does not offer it, because an older Claude Code might wait for the hook and keep the lead's turn from ending.
+- **The hook stays out of git.** The hook holds a path on this computer. If git already tracks the folder's `.claude/settings.local.json`, the hook is not added (stop tracking the file first). If git does not ignore it yet, a line for it is added to the repository's `.git/info/exclude`, which stays on this computer and is never committed, and you are told so.
+
 ## 0.57.0
 
 - **The leader wakes up without re-arming.** New command **Watchtower: Wake the lead automatically** (also offered once when you switch orchestration on) adds a Stop hook to the folder's `.claude/settings.local.json`. Claude Code runs `wt-orch hook-stop` in the background each time the leader's turn ends and wakes the idle leader when a worker starts waiting for you or a task stalls; after that turn the hook starts again by itself. In sessions that are not a leader with open workers it ends at once. Until now the leader had to start `wt-orch watch` again after every wake-up, and a forgotten restart meant no more wake-ups. `wt-orch watch` still works without the hook. Run the command again to remove the hook; other settings and hooks in the file are kept, and a file that is not valid JSON is not touched.

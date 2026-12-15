@@ -627,7 +627,14 @@ test('깨우기 훅 넣기·빼기: 다른 설정은 두고 우리 Stop 훅만 �
   fs.writeFileSync(f, JSON.stringify(other));
   try {
     assert.strictEqual(orch.wakeHookFor(project, home), false);
-    assert.strictEqual(ext._test.setWakeHook(project, true), true);
+    // asyncRewake를 모르는 옛 Claude Code(또는 판을 모를 때)에는 넣지 않는다
+    for (const v of ['', '2.1.300', '2.0.999']) {
+      ext._test.setClaudeVersion(v);
+      assert.match((await ext._test.setWakeHook(project, true)).error, /Claude Code 2\.1\.327 이상/, v);
+    }
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')), other, '거절하면 그대로');
+    ext._test.setClaudeVersion('2.1.347');
+    assert.strictEqual(await ext._test.setWakeHook(project, true), true, 'git 저장소가 아니면 무시 줄 없이 넣는다');
     const d = JSON.parse(fs.readFileSync(f, 'utf8'));
     assert.deepStrictEqual(d.permissions, other.permissions, '다른 설정은 그대로');
     assert.strictEqual(d.hooks.Stop.length, 2);
@@ -638,16 +645,44 @@ test('깨우기 훅 넣기·빼기: 다른 설정은 두고 우리 Stop 훅만 �
     assert.match(h.command, /session-watchtower\/bin\/wt-orch" hook-stop$/);
     assert.ok(orch.WAKE_HOOK_RE.test(fs.readFileSync(f, 'utf8')), 'JSON으로 쓴 명령도 알아본다');
     assert.strictEqual(orch.wakeHookFor(path.join(project, 'sub', 'dir'), home), true, '하위 폴더에서도 위로 올라가 찾는다');
-    assert.strictEqual(ext._test.setWakeHook(project, true), false, '이미 있으면 바꾸지 않는다');
+    assert.strictEqual(await ext._test.setWakeHook(project, true), false, '이미 있으면 바꾸지 않는다');
     // 훅이 있으면 대장 명령이 watch를 켜라고 하지 않는다
     const o = await run(['open', '--model', 'sonnet', '--title', '훅 있는 일꾼'], LEADER);
     assert.strictEqual(o.code, 0, o.err);
     assert.doesNotMatch(o.out, /Watch: not running/);
     assert.strictEqual((await run(['close', '훅 있는 일꾼', '--no-handoff'], LEADER)).code, 0);
-    assert.strictEqual(ext._test.setWakeHook(project, false), true);
+    assert.strictEqual(await ext._test.setWakeHook(project, false), true);
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')), other, '빼면 원래대로');
     fs.writeFileSync(f, '{ broken');
-    assert.ok(ext._test.setWakeHook(project, true).error, '읽을 수 없는 파일은 건드리지 않는다');
+    assert.ok((await ext._test.setWakeHook(project, true)).error, '읽을 수 없는 파일은 건드리지 않는다');
+    // git 저장소: 무시하지 않으면 .git/info/exclude에 한 줄 더하고, 이미 추적하는 파일이면 넣지 않는다
+    const { execFileSync } = require('child_process');
+    const repo = fs.mkdtempSync(path.join(home, 'wake-repo-'));
+    const prev = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = path.join(home, 'no-global-gitconfig'); // 이 PC의 전역 무시 목록(~/.config/git/ignore)을 보지 않게
+    const prevXdg = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = path.join(home, 'no-xdg');
+    const g = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+    execFileSync('git', ['init', '-q', repo]);
+    const ex = path.join(repo, '.git', 'info', 'exclude');
+    try {
+      const r1 = await ext._test.setWakeHook(repo, true);
+      assert.strictEqual(r1.excluded, ex);
+      assert.ok(fs.readFileSync(ex, 'utf8').endsWith('\n**/.claude/settings.local.json\n'), '원래 내용 뒤에 줄을 더한다');
+      assert.strictEqual(g('check-ignore', '.claude/settings.local.json').trim(), '.claude/settings.local.json');
+      assert.strictEqual(await ext._test.setWakeHook(repo, false), true);
+      assert.strictEqual(await ext._test.setWakeHook(repo, true), true, '이미 무시하면 줄을 또 더하지 않는다');
+      assert.strictEqual(fs.readFileSync(ex, 'utf8').split('settings.local.json').length, 2);
+      assert.strictEqual(await ext._test.setWakeHook(repo, false), true);
+      fs.writeFileSync(ex, '');
+      g('add', '-f', '.claude/settings.local.json');
+      const before = fs.readFileSync(path.join(repo, '.claude', 'settings.local.json'), 'utf8');
+      assert.match((await ext._test.setWakeHook(repo, true)).error, /git이 .*settings\.local\.json.*추적/);
+      assert.strictEqual(fs.readFileSync(path.join(repo, '.claude', 'settings.local.json'), 'utf8'), before, '추적하는 파일은 건드리지 않는다');
+    } finally {
+      if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = prev;
+      if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prevXdg;
+    }
     assert.strictEqual(fs.readFileSync(f, 'utf8'), '{ broken');
     // Windows 훅 명령도 같은 식으로 알아본다
     assert.ok(orch.WAKE_HOOK_RE.test(JSON.stringify({ command: "& 'C:\\Users\\u\\.claude\\session-watchtower\\bin\\wt-orch.cmd' hook-stop; exit $LASTEXITCODE" })));
