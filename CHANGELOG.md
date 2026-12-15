@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.54.0
+
+- **Conversation size of every worker, for the leader.** Orchestration is meant to save tokens, but a worker that takes task after task grows as long as one big session, and the leader could not see that. `wt-orch list` now shows the conversation size (what every reply re-reads, against the auto-compact point, the same number as the status bar) of the leader and each open worker, and the board shows it on each worker. At 50% or more the board turns it yellow and the leader's commands print a `Large:` line: close that worker after its current task, or, for the leader itself, hand more work to workers and suggest `/compact` when a piece of work is finished.
+
 ## 0.53.1
 
 - **Plan usage no longer stops new workers by default.** `wt-orch open` used to refuse when the Claude plan usage was at 90% or more. The setting `orchestration.usageLimitPercent` now defaults to 0, which means never refuse; set a percent (for example 90) to get the old check back.

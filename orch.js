@@ -25,6 +25,7 @@ const DEPLOY_RE = /deploy|release|배포|승격|릴리스/i;
 const LEAD_RE = /^(lead|leader|대장|총괄|리더)$/i;
 const HANDOFF_MAX = 1000;
 const STALL_MS = 10 * 60 * 1000; // 하는 중인 일의 일꾼이 보고 없이 이보다 오래 쉬면 멈춘 것으로 본다
+const LARGE_PCT = 50; // 대화 크기가 자동 압축 기준의 이 % 이상이면 대장에게 알린다(상태 표시줄 노란색·전역 지침 "15만쯤"과 같은 선)
 const GONE_MS = 2 * 60 * 1000; // 일꾼 세션이 안 돌면 일을 맡긴 뒤 이만큼 지나서 멈춘 것으로 본다(막 연 일꾼은 세션 파일이 늦게 생길 수 있다)
 
 const rootDir = (home) => path.join(home || os.homedir(), '.claude', 'session-watchtower', 'orch');
@@ -152,6 +153,32 @@ function stalledTasks(d, live, now) {
     if (s.status === 'idle' && at - from > STALL_MS) found.push({ t, w, why: 'idle', min: Math.floor((at - from) / 60000) });
   }
   return found;
+}
+
+// 세션의 대화 크기: 마지막 응답에 들어간 토큰(새 질문마다 다시 읽는 양)과 자동 압축 기준. 기록을 못 찾으면 null.
+// 확장의 상태 표시줄과 같은 계산(scanner.js)을 쓴다. 기록은 연 폴더의 프로젝트 폴더에 있고, worktree로 옮긴 일꾼은 다른 폴더일 수 있어 찾아본다
+function convSize(sid, cwd, home) {
+  if (!UUID_RE.test(String(sid || ''))) return null;
+  let S;
+  try { S = require('./scanner.js'); } catch (e) { return null; }
+  const root = path.join(home || os.homedir(), '.claude', 'projects');
+  let file = path.join(root, String(cwd || '').replace(/[^a-zA-Z0-9]/g, '-'), sid + '.jsonl');
+  if (!fs.existsSync(file)) {
+    file = '';
+    try { for (const d of fs.readdirSync(root)) { const f = path.join(root, d, sid + '.jsonl'); if (fs.existsSync(f)) { file = f; break; } } } catch (e) { /* 프로젝트 폴더 없음 */ }
+  }
+  if (!file) return null;
+  const v = S.lastContext(file, 'claude');
+  if (!v) return null;
+  const used = v.compacted ? (v.compacted.est || v.compacted.post || 0) : v.used; // 압축 뒤 아직 답이 없으면 어림값
+  if (!(used > 0)) return null;
+  const w = S.claudeCompactWindow(cwd, v.model, v.used);
+  if (!(w.window > 0)) return null;
+  return { used, window: w.window, pct: Math.round((used / w.window) * 100) };
+}
+function sizeText(z) {
+  const k = (x) => (x >= 1e6 ? +(x / 1e6).toFixed(2) + 'M' : Math.round(x / 1000) + 'k');
+  return `${k(z.used)} / ${k(z.window)} (${z.pct}%)`;
 }
 
 // 이름·제목·세션 ID 앞부분으로 일꾼 찾기
@@ -347,6 +374,9 @@ How a leader should work:
     One task per worker: when its task is done, close it. Keep it only for a small follow-up on the same
     files that comes right away. Otherwise open a new worker and give it the handoff file. A worker that took
     several tasks grows as long as one big session, and the saving is gone.
+    "wt-orch list" shows the conversation size of you and each worker (what every reply re-reads). At half of the
+    auto-compact point leader commands print a "Large:" line: close that worker after its task, or for yourself
+    hand more work to workers and suggest /compact to the user when a piece of work is finished.
     Mechanical work (searching, listing, copying) -> sonnet. Implementation, writing tests and review -> opus.
   - Do not wait inside your own conversation: no sleep or polling loops (each check re-reads all of it).
     Run long jobs with run_in_background and wait for the completion notice, or give the job to a worker
@@ -403,8 +433,20 @@ async function main(argv, env, home, io) {
     try { seen = fs.readFileSync(seenFile, 'utf8').trim(); } catch (e) { /* 아직 안 읽음 */ }
     if (seen !== helpTag) out('Note: the leader guide has changed since you last read it (or you have not read it yet). Run ~/.claude/session-watchtower/bin/wt-orch help and follow that version before going on.');
     const live0 = liveSessions(home);
-    for (const x of stalledTasks(readLedger(me, home), live0)) {
+    const d0 = readLedger(me, home);
+    for (const x of stalledTasks(d0, live0)) {
       out(`Stalled: task ${x.t.n} "${x.t.title}" — ${nameNow(live0, x.w)} ${x.why === 'gone' ? 'is not running' : `has been idle for ${x.min} min`} and has not reported. Ask it with SendMessage, or close it (its tasks still in progress are then marked failed).`);
+    }
+    // 길어진 대화: 답할 때마다 통째로 다시 읽으므로 일꾼은 일이 끝나면 닫고, 대장은 일을 넘기거나 압축을 권한다
+    for (const wk of openWorkers(d0)) {
+      const s = live0.get(wk.sid);
+      const z = s ? convSize(wk.sid, s.cwd, home) : null;
+      if (z && z.pct >= LARGE_PCT) out(`Large: ${nameNow(live0, wk)}'s conversation is ${sizeText(z)} of its auto-compact point; every reply re-reads all of it. When its current task is done, close it and give the next task to a new worker with the handoff file.`);
+    }
+    if (cmd !== 'list') {
+      const mine = live0.get(me);
+      const z = convSize(me, mine && mine.cwd, home);
+      if (z && z.pct >= LARGE_PCT) out(`Large: your own conversation is ${sizeText(z)} of its auto-compact point. Give work to workers instead of doing it here; when a piece of work is finished and no worker is running, suggest /compact to the user with what comes next.`);
     }
   }
 
@@ -511,10 +553,14 @@ async function main(argv, env, home, io) {
     if (opt.json) { out(JSON.stringify(d)); return 0; }
     const live = liveSessions(home);
     const open = openWorkers(d);
+    const mine = live.get(me);
+    const zme = convSize(me, mine && mine.cwd, home);
+    if (zme) out(`Your conversation: ${sizeText(zme)}${zme.pct >= LARGE_PCT ? ' — large: give work to workers; when a piece of work is finished and no worker is running, suggest /compact to the user' : ''}`);
     out(`Workers (${open.length}/${MAX_WORKERS} open):`);
     if (!d.workers.length) out('  (none)');
     const was = (w) => (nameNow(live, w) !== w.name ? ` (opened as "${w.name}")` : '');
-    for (const w of d.workers.slice(-10)) out(`  ${nameNow(live, w)}${was(w)}${w.role ? ' (' + w.role + ')' : ''} · ${w.model} · ${stateText(live, w)}${w.handoff ? ' · handoff ' + w.handoff : ''}`);
+    const size = (w) => { const s = !w.closedAt && live.get(w.sid); const z = s ? convSize(w.sid, s.cwd, home) : null; return z ? ' · conversation ' + sizeText(z) : ''; };
+    for (const w of d.workers.slice(-10)) out(`  ${nameNow(live, w)}${was(w)}${w.role ? ' (' + w.role + ')' : ''} · ${w.model} · ${stateText(live, w)}${size(w)}${w.handoff ? ' · handoff ' + w.handoff : ''}`);
     out('Tasks:');
     const tasks = d.tasks.slice(-15);
     if (!tasks.length) out('  (none)');
@@ -555,7 +601,7 @@ async function main(argv, env, home, io) {
 
 module.exports = {
   MAX_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
-  ledgerOfWorker, liveSessions, stateText, stalledTasks, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
+  ledgerOfWorker, liveSessions, stateText, stalledTasks, convSize, LARGE_PCT, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
 if (require.main === module) {

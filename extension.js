@@ -2126,7 +2126,8 @@ async function boardPayload(id) {
       // 닫힌 일꾼은 칩에서 뺀다: 그 일꾼의 결과·인계 파일은 아래 할 일 카드에 남아 있다
       workers: d.workers.filter((w) => !w.pending && !w.closedAt).reverse().map((w) => {
         const s = byId.get(w.sid);
-        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+        const z = s && s.alive ? contextGauge(s.context) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
+        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!z && z.pct >= orch.LARGE_PCT, sizeTip: z ? z.tip : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
     };
     // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)
@@ -2343,7 +2344,7 @@ function boardMarkdown(p) {
   for (const r of p.members) lines.push(`| ${cell(r.role)} | ${cell(r.title)} | ${cell(r.stateLabel)} | ${cell(r.now || r.last)} | ${r.uncommitted ? r.uncommitted.length : 0} | ${r.commits || 0} |`);
   if (p.ledger && (p.ledger.workers.length || p.ledger.tasks.length || (p.ledger.old || []).length)) {
     lines.push('', `### ${L('Workers and tasks')}`);
-    for (const w of p.ledger.workers) lines.push(`- ${w.name}${w.role ? ` (${w.role})` : ''} · ${w.model} · ${w.state}${w.handoff ? ' · ' + L('Handoff') + ': `' + w.handoff + '`' : ''}`);
+    for (const w of p.ledger.workers) lines.push(`- ${w.name}${w.role ? ` (${w.role})` : ''} · ${w.model} · ${w.state}${w.size ? ' · ' + w.size : ''}${w.handoff ? ' · ' + L('Handoff') + ': `' + w.handoff + '`' : ''}`);
     for (const t of [...p.ledger.tasks, ...(p.ledger.old || [])]) lines.push(`- ${t.n}. [${t.status}] ${t.title} — ${t.who}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' · `' + t.handoff + '`' : ''}`);
   }
   const T = p.tasks;
@@ -2705,6 +2706,7 @@ function boardHtml(webview) {
   .item .ttl { font-weight: 600; overflow-wrap: anywhere; }
   .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
   .item .sub.stall { color: var(--vscode-editorWarning-foreground, #cca700); }
+  .wk .wsize.big { color: var(--vscode-editorWarning-foreground, #cca700); }
   .item .tn { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .mk { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
@@ -2959,7 +2961,8 @@ function boardHtml(webview) {
         const wks = L0.workers.filter((w) => whoOk(w.name));
         if (wks.length) h += '<div class="wlist">' + wks.map((w) => '<span class="wk">'
           + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : '<b>' + esc(w.name) + '</b>')
-          + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '<span class="muted">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + '</span>' + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
+          + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '<span class="muted">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + '</span>'
+          + (w.size ? '<span class="' + (w.big ? 'wsize big' : 'wsize muted') + '" title="' + esc(w.sizeTip) + '">' + (w.big ? '⚠ ' : '') + esc(w.size) + '</span>' : '') + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
         else if (!L0.workers.length) h += '<div class="muted">' + esc(S.noOpenWorkers) + '</div>';
         for (const t of L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who))) h += item(t);
         const olds = L0.old.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who));

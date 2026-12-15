@@ -457,6 +457,38 @@ test('멈춘 일은 대장 명령 맨 위와 보드에 알리고, 일꾼을 닫�
   assert.ok(p2.ledger.tasks.some((t) => t.title === '설정 검토' && t.result === '보고 없이 닫혔습니다.'));
 });
 
+test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 자동 압축 기준의 50%를 넘으면 대장 명령 맨 위에 Large 줄', async () => {
+  const o = await run(['open', '--model', 'sonnet', '--title', '크기 일꾼', '--task', '크기 보기'], LEADER);
+  assert.strictEqual(o.code, 0, o.err);
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '크기 일꾼' && !x.closedAt);
+  liveSession(w.sid, '크기 일꾼');
+  const usage = (n) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { id: 'm' + n, role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 2, cache_read_input_tokens: n, output_tokens: 10 } }, timestamp: new Date().toISOString() }) + '\n';
+  // 처음에는 작다: Large 줄이 없다
+  fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), usage(20000));
+  let r = await run(['list'], LEADER);
+  assert.match(r.out, /· conversation 20k \/ \d+k \(\d+%\)/, r.out);
+  assert.doesNotMatch(r.out, /Large:/);
+  // 일꾼이 길어지고 대장도 길어짐
+  fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), usage(190000));
+  fs.appendFileSync(path.join(projDir, LEADER + '.jsonl'), usage(185000));
+  r = await run(['list'], LEADER);
+  assert.match(r.out, new RegExp("Large: " + orch.liveSessions(home).get(w.sid).name + "'s conversation is 190k / \\d+k \\(\\d+%\\)"), r.out);
+  assert.match(r.out, /Your conversation: 185k \/ \d+k \(\d+%\) — large/);
+  assert.doesNotMatch(r.out, /Large: your own/, 'list에서는 대장 크기를 Your conversation 줄로만 보인다');
+  r = await run(['close', '없는 일꾼'], LEADER);
+  assert.match(r.out, /Large: your own conversation is 185k/, '다른 대장 명령에는 대장 자신의 Large 줄');
+  assert.doesNotMatch((await run(['report', 'finished', 'x'], w.sid)).out, /Large/, '일꾼 명령에는 띄우지 않는다');
+  let p;
+  for (let i = 0; i < 40; i++) {
+    p = await ext._test.boardPayload('gtest');
+    if (p.ledger.workers.some((x) => x.sid === w.sid && x.big)) break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  const chip = p.ledger.workers.find((x) => x.sid === w.sid);
+  assert.ok(chip && chip.big && /^190k \/ \d+k$/.test(chip.size), '보드 일꾼 칸에 크기와 경고: ' + JSON.stringify(chip));
+  assert.strictEqual((await run(['close', '크기 일꾼', '--no-handoff'], LEADER)).code, 0);
+});
+
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {
   let r = await run(['help'], '');
   assert.strictEqual(r.code, 0);
