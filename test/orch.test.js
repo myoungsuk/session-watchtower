@@ -532,6 +532,35 @@ test('사용자가 보던 일꾼 탭이 닫히면, 뒤로 열어 둔 새 일꾼 
   assert.strictEqual((await run(['close', '새 일꾼', '--no-handoff'], LEADER)).code, 0);
 });
 
+test('일꾼 탭이 사용자가 보던 칸과 다른 칸(편집기 묶음)에 열리면, 그 칸은 앞서 보이던 탭으로, 포커스는 보던 칸으로 돌아간다', async () => {
+  const P = 'mainThreadWebview-claudeVSCodePanel';
+  // 왼쪽 칸(1)은 Claude 탭 묶음이고 대장 탭이 보인다. 사용자는 오른쪽 칸(2)의 시안 화면을 보고 있다(이 칸이 앞 칸)
+  stub.setTabs([[{ label: '시험대장', viewType: P, active: true }], [{ label: '시안 화면', active: true }]]);
+  const G = () => stub.vscode.window.tabGroups.all;
+  const focusGroup = (gi) => G().forEach((g, i) => { g.isActive = i === gi; });
+  const show = (gi, label) => { for (const t of G()[gi].tabs) t.isActive = t.label === label; focusGroup(gi); };
+  focusGroup(1);
+  const onCommand = stub.state.onCommand;
+  stub.state.onCommand = (id, sid) => {
+    onCommand(id, sid);
+    // Claude Code는 일꾼 탭을 Claude 칸에 열고 그 칸을 앞 칸으로 만든다
+    if (id === 'claude-vscode.editor.open') { G()[0].tabs.push({ label: '칸 일꾼', isActive: false, input: { viewType: P } }); show(0, '칸 일꾼'); }
+    // 앞서 쓴 편집기(전체): 바로 전 앞 탭인 오른쪽 칸 시안으로 포커스만 옮긴다. 왼쪽 칸은 일꾼 탭이 그대로 보인다
+    if (id === BACK) show(1, '시안 화면');
+    // 앞서 쓴 편집기(이 칸 안): 앞 칸에서 바로 전에 보이던 탭
+    if (id === 'workbench.action.openPreviousRecentlyUsedEditorInGroup' && G()[0].isActive) show(0, '시험대장');
+    if (id === 'workbench.action.focusSecondEditorGroup') focusGroup(1);
+  };
+  try {
+    const r = await run(['open', '--model', 'haiku', '--title', '칸 일꾼'], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(G()[0].tabs.find((t) => t.isActive).label, '시험대장', '왼쪽 칸은 열기 전에 보이던 대장 탭이 다시 보인다');
+    assert.ok(G()[1].isActive, '포커스는 사용자가 보던 오른쪽 칸에 있다');
+    assert.strictEqual(G()[1].tabs.find((t) => t.isActive).label, '시안 화면');
+  } finally { stub.state.onCommand = onCommand; stub.setTabs([]); }
+  assert.strictEqual((await run(['close', '칸 일꾼', '--no-handoff'], LEADER)).code, 0);
+});
+
 test('보고 없이 멈춘 일: 오래 쉬거나 꺼진 일꾼의 하는 중인 일을 찾는다. 막 맡긴 일·바쁜 일꾼·권한 질문·닫힌 일꾼은 아니다', () => {
   const now = Date.now();
   const min = 60000;

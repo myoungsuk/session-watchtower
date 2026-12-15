@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.9
+
+- **Opening a worker in another editor group no longer leaves that group showing the worker.** When Claude tabs sit in their own (locked) editor group and you were looking at a different group, Watchtower used to move focus back to your group but left the Claude group showing the new worker instead of the tab it showed before. It now switches the Claude group back to its previous tab, then returns focus to the group you were in.
+
 ## 0.58.8
 
 - **`wt-orch open --worktree` now gives the worker's real SendMessage address.** A worker started in a worktree is not in Claude Code's session list, so for its first second or two its session name is a folder name (such as *my-project-e7*) and only then becomes the worker's title. `wt-orch open` printed and recorded that first name, which the lead could not send to. Watchtower now waits up to 5 seconds for the name to become the title and gives that.

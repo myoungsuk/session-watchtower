@@ -4296,6 +4296,10 @@ const ORCH_NAME_WAIT_MS = 5000;
 // 일꾼을 열며 잠깐 앞에 왔다가 뒤로 보낸 탭(사용자가 아직 안 본 탭). 보던 탭이 닫히면 VS Code는 가장 최근에 앞에 있던 이 탭을 연다
 const unseenWorkerTabs = new WeakSet();
 let closingWorkerTabs = 0;
+// 편집기 칸(탭 묶음)마다 그 칸에 보이는 탭. 칸은 화면 차례(viewColumn)로 구분한다
+const tabGroupOf = (t) => ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => (g.tabs || []).includes(t)) || null;
+const frontOfGroup = (g) => (g && (g.activeTab || (g.tabs || []).find((x) => x.isActive))) || null;
+const FOCUS_GROUP = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'].map((n) => `workbench.action.focus${n}EditorGroup`);
 let orchTimer = null;
 let orchBusy = false;
 
@@ -4571,6 +4575,7 @@ async function orchOpen(id, req, leaderLive) {
   requestScan(true);
   // 일꾼 탭은 열리면서 앞으로 와 사용자가 보던 대장 탭을 가린다(Claude Code의 탭 열기 명령에 포커스를 두는 인자가 없다)
   const before = activeTab();
+  const shownBefore = new Map(((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).map((g) => [g.viewColumn, frontOfGroup(g)]));
   await openClaudeSession(made.sid);
   const shownAt = Date.now();
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
@@ -4591,8 +4596,22 @@ async function orchOpen(id, req, leaderLive) {
     const wait = shownAt + ORCH_BACK_AFTER_MS - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (activeTab() === opened) {
-      try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
-      if (activeTab() !== opened) unseenWorkerTabs.add(opened);
+      const g = tabGroupOf(opened);
+      const bg = tabGroupOf(before);
+      const prev = g && shownBefore.get(g.viewColumn);
+      // 일꾼 탭이 사용자가 보던 칸과 다른 칸(예: 잠긴 Claude 칸)에 열렸다. 전체 "앞서 쓴 편집기"는 포커스만 보던 칸으로 옮기고
+      // 일꾼 칸에는 일꾼 탭을 남긴다. 그래서 그 칸 안에서 앞서 보이던 탭으로 돌린 뒤 보던 칸으로 포커스를 옮긴다
+      if (g && bg && g.viewColumn !== bg.viewColumn && prev && prev !== opened && g.tabs.includes(prev)) {
+        try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditorInGroup'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
+        const focus = FOCUS_GROUP[bg.viewColumn - 1];
+        // 없는 칸 번호로 부르면 VS Code가 칸을 새로 만든다. 그 칸이 아직 있을 때만 부른다
+        if (focus && vscode.window.tabGroups.all.some((x) => x.viewColumn === bg.viewColumn)) {
+          try { await vscode.commands.executeCommand(focus); } catch { /* 포커스는 일꾼 칸에 남는다 */ }
+        }
+      } else {
+        try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
+      }
+      if (frontOfGroup(tabGroupOf(opened)) !== opened) unseenWorkerTabs.add(opened);
     }
   }
   if (wt && live && live.name !== title) {
