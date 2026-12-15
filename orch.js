@@ -326,6 +326,12 @@ How a leader should work:
   - Do not wait inside your own conversation: no sleep or polling loops (each check re-reads all of it).
     Run long jobs with run_in_background and wait for the completion notice, or give the job to a worker
     and wait for its idle notice.
+  - Keep bookkeeping out of your conversation. Task lists, status boards and records of finished work are
+    updated by the worker that did the work, as the last step of its task: name the exact commands or files
+    under "Ledger:" in the first message. Take the worker's report message as the result (what changed, why,
+    how it was checked) and pass it on to the user; do not re-read the list or board to check it. Write there yourself only what only you know (the user's answers and decisions).
+    To see the state, run one short filtered command (wt-orch list, or the project's list of open items)
+    instead of reading whole boards.
   - Before closing, make sure the worker wrote a handoff file (see below). Give that file to the next worker
     on the same topic under "Read first".
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
@@ -343,10 +349,12 @@ First message to a new worker (short: point to files, do not paste them):
    Read only what you need: grep -n first, then read the lines around the hits. Do not read a whole
    long file (over about 300 lines) or a whole log; each line you read is re-read with every reply.
    Already decided: <where decisions are written, or: none>
+   Ledger: <commands or files you update when you finish, e.g. the project's task-list command with the item number; or: none>
    Do not: deploy or promote, touch production data, edit files another worker owns (<which>). Ask me instead.
-   When you finish: write a short handoff file (what you did and where, what is left, what you decided and why)
+   When you finish: update the Ledger, write a short handoff file (what you did and where, what is left, what you decided and why)
    outside your worktree if you use one, run  wt-orch report done|failed|blocked \\"<result>\\" --handoff <file>
-   and then SendMessage the result to <leader name>. If you change files, use EnterWorktree first."`;
+   and then SendMessage the result to <leader name>: what you changed and where, why, how you checked it,
+   and what is left (a few lines; the leader reports it to the user from this message). If you change files, use EnterWorktree first."`;
 
 async function main(argv, env, home, io) {
   const { pos, opt } = parseArgs(argv);
@@ -435,7 +443,7 @@ async function main(argv, env, home, io) {
       if (w && handoff) w.handoff = handoff; // 그 일꾼의 마지막 인계 파일(닫기 전에 본다)
       return undefined;
     });
-    out(`Task ${hit.n} is now ${status}.${handoff ? ` Handoff: ${handoff}.` : ''} Now tell the leader with SendMessage${d0.leaderName ? ` (to: ${d0.leaderName})` : ''}.`);
+    out(`Task ${hit.n} is now ${status}.${handoff ? ` Handoff: ${handoff}.` : ''} Now tell the leader with SendMessage${d0.leaderName ? ` (to: ${d0.leaderName})` : ''}. If your first message named a Ledger, update it before that.`);
     return 0;
   }
 

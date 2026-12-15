@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.4
+
+- **Leader guide: workers keep the books.** A check of one real run showed the lead spent about a third of its tool calls on bookkeeping (task-list commands, board edits, re-reading the list), and each of those calls re-reads the lead's whole conversation. `wt-orch help` now tells the lead to name the task-list commands or files under a new "Ledger:" line in the first message, so the worker updates them as the last step of its task; the lead takes the worker's report message (what changed, why, how it was checked, what is left) as the result and passes it on to the user and writes there only the user's answers and decisions. `wt-orch report` reminds the worker to update the Ledger before telling the lead.
+
 ## 0.52.3
 
 - **No lead chip on every task.** In an orchestrated group almost every task belongs to the lead, so the board put the same lead name chip on nearly every row. The board now leaves out the chip when the owner is the group's lead and keeps chips for everyone else (you, workers, unassigned), so the tasks that need someone else stand out.

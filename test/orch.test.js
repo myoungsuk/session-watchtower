@@ -121,6 +121,7 @@ test('assign·report·list: 일꾼이 끝 보고(done·failed·blocked)를 장�
   r = await run(['report', 'done', '설정 12개 정리함'], worker1);
   assert.strictEqual(r.code, 0, r.err);
   assert.match(r.out, /Task 1 is now done\. Now tell the leader with SendMessage \(to: 시험대장\)/);
+  assert.match(r.out, /If your first message named a Ledger, update it before that\./);
   const t = orch.readLedger(LEADER, home).tasks[0];
   assert.strictEqual(t.status, 'done');
   assert.strictEqual(t.result, '설정 12개 정리함');
