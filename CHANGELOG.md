@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.5
+
+- **Workers listed in the team board are no longer reported as "only in the board table".** A lead that writes its workers into the board's *Sessions and roles* table got a *Board and group differ* note for every open worker, even though the worker was in the group, and the note came back each time it opened one. Workers the lead opened with `wt-orch`, open or closed, are now left out of that comparison, because the lead's task list already keeps track of them.
+- **Closing a worker that was never sent a message no longer leaves a failed task.** A worker opened only to try something (or by mistake) and closed with `--no-handoff` had its task marked *failed (closed without a report)*. If the worker never got a message besides Watchtower's own model-setting prompt, its tasks are now removed from the task list instead, and `wt-orch close` says so.
+
 ## 0.58.4
 
 - **Opening a worker takes you back to the tab you were on.** Claude Code brings a newly opened conversation tab to the front and has no way to open it in the background, so every `wt-orch open` took you away from what you were reading. Once the worker is running, Watchtower now goes back to the tab you were on before, whatever it was (the lead's tab, a file, a diff). If you moved to another tab in the meantime, it is left alone.

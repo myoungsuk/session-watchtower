@@ -435,7 +435,10 @@ test('일꾼 세션 이름을 바꾸면 보드와 wt-orch list가 지금 이름�
 
   // 보드 맞추기: 열린 일꾼은 "그룹에만 있는 세션"으로 잡지 않는다(일꾼 목록은 장부가 맡는다). 사람이 넣은 구성원은 그대로 잡는다
   const memo = path.join(home, 'orch-board.md');
-  fs.writeFileSync(memo, ['# Team board', '', '## 1. Sessions and roles', '| Role | Session name | Scope | Doing now |', '|---|---|---|---|', '| Lead | **시험대장** | | |', '', '## 2. Tasks', ''].join('\n'));
+  // 대장이 표에 적어 둔 일꾼 줄(열린 일꾼 = 지금 이름, 닫힌 일꾼 = 연 이름)은 "보드에만 있는 세션"으로 잡지 않는다
+  const closedW = orch.readLedger(LEADER, home).workers.find((x) => x.closedAt);
+  assert.ok(closedW, '닫힌 일꾼이 있다');
+  fs.writeFileSync(memo, ['# Team board', '', '## 1. Sessions and roles', '| Role | Session name | Scope | Doing now |', '|---|---|---|---|', '| Lead | **시험대장** | | |', '| 검토 | **새 검토** | | |', `| 조사 | **${closedW.title}** | | |`, '', '## 2. Tasks', ''].join('\n'));
   const setMemo = (m) => {
     const f = path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json');
     const data = JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -449,9 +452,25 @@ test('일꾼 세션 이름을 바꾸면 보드와 wt-orch list가 지금 이름�
     p = await ext._test.boardPayload('gtest');
     assert.strictEqual(p.memo.file, memo);
     assert.deepStrictEqual(p.sync && p.sync.groupOnly.map((x) => x.sid), [MEMBER], '구성원만 잡고 일꾼은 뺀다');
+    assert.deepStrictEqual(p.sync.boardOnly.map((x) => x.name), [], '표의 일꾼 줄은 보드에만 있는 세션이 아니다');
   } finally {
     setMemo('');
   }
+});
+
+test('close: 글을 한 번도 받지 않은 일꾼(시험으로 연 일꾼)의 일은 실패로 남기지 않고 장부에서 지운다', async () => {
+  let r = await run(['open', '--model', 'haiku', '--title', '시험 일꾼', '--task', '아무 일 없음'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '시험 일꾼' && !x.closedAt);
+  // 실제 일꾼 기록처럼: Watchtower의 모델 정하기 질문과 답만 있다
+  const f = path.join(projDir, w.sid + '.jsonl');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('"content":"hi"', '"content":"This conversation was started by Session Watchtower to set its model. Reply with the single word: ready"'));
+  const n = orch.readLedger(LEADER, home).tasks.find((t) => t.worker === w.sid).n;
+  r = await run(['close', '시험 일꾼', '--no-handoff'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.doesNotMatch(r.out, /now failed/);
+  assert.match(r.out, new RegExp(`never sent a message, so task ${n} was never started and is removed`));
+  assert.ok(!orch.readLedger(LEADER, home).tasks.some((t) => t.worker === w.sid), '그 일꾼의 일이 장부에 없다');
 });
 
 test('보고 없이 멈춘 일: 오래 쉬거나 꺼진 일꾼의 하는 중인 일을 찾는다. 막 맡긴 일·바쁜 일꾼·권한 질문·닫힌 일꾼은 아니다', () => {

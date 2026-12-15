@@ -1293,9 +1293,12 @@ function boardGroupSync(g) {
     else groupOnly.push({ sid, title: s ? s.title : sid.slice(0, 8), role: g.members[sid].role || '' });
   }
   const known = [...sessionsModel, ...archivedModel];
+  // 대장이 연 일꾼(열림·닫힘)의 제목: 대장이 보드 표에 일꾼을 적어 두어도 "보드에만 있는 세션"으로 잡지 않는다
+  const workerTitles = orch.listLedgers(HOME).flatMap((d) => d.workers.flatMap((w) => [w.title, (sessionBySid(w.sid) || {}).title])).filter(Boolean);
   const boardOnly = [];
   for (const r of rows) {
     if (memberRows.has(r)) continue;
+    if (workerTitles.some((t) => rowForTitle([r], t) === r)) continue;
     const name = r.bold[0] || r.cell;
     // 그 줄의 세션을 이 컴퓨터의 세션 목록에서 찾는다(다른 그룹에 든 세션이면 알려 준다)
     const s = known.find((x) => rowForTitle([r], x.title) === r);

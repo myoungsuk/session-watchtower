@@ -249,12 +249,7 @@ function convSize(sid, cwd, home) {
   if (!UUID_RE.test(String(sid || ''))) return null;
   let S;
   try { S = require('./scanner.js'); } catch (e) { return null; }
-  const root = path.join(home || os.homedir(), '.claude', 'projects');
-  let file = path.join(root, String(cwd || '').replace(/[^a-zA-Z0-9]/g, '-'), sid + '.jsonl');
-  if (!fs.existsSync(file)) {
-    file = '';
-    try { for (const d of fs.readdirSync(root)) { const f = path.join(root, d, sid + '.jsonl'); if (fs.existsSync(f)) { file = f; break; } } } catch (e) { /* 프로젝트 폴더 없음 */ }
-  }
+  const file = logFile(sid, cwd, home);
   if (!file) return null;
   const v = S.lastContext(file, 'claude');
   if (!v) return null;
@@ -265,6 +260,34 @@ function convSize(sid, cwd, home) {
   const start = startSize(file);
   return { used, window: w.window, pct: Math.round((used / w.window) * 100), start, large: start > 0 && used - start >= GROW_LARGE };
 }
+function logFile(sid, cwd, home) {
+  if (!UUID_RE.test(String(sid || ''))) return '';
+  const root = path.join(home || os.homedir(), '.claude', 'projects');
+  const file = path.join(root, String(cwd || '').replace(/[^a-zA-Z0-9]/g, '-'), sid + '.jsonl');
+  if (fs.existsSync(file)) return file;
+  try { for (const d of fs.readdirSync(root)) { const f = path.join(root, d, sid + '.jsonl'); if (fs.existsSync(f)) return f; } } catch (e) { /* 프로젝트 폴더 없음 */ }
+  return '';
+}
+
+// 일꾼이 받은 글이 하나도 없나: Watchtower의 모델 정하기 질문 말고는 대장·사람이 보낸 글이 없다(시험으로 열었다 닫거나 잘못 연 일꾼).
+// 기록을 못 읽으면 false(받은 것으로 본다)
+function neverMessaged(sid, cwd, home) {
+  const file = logFile(sid, cwd, home);
+  if (!file) return false;
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return false; }
+  for (const line of text.split('\n')) {
+    if (!line.includes('"type":"user"')) continue;
+    let o;
+    try { o = JSON.parse(line); } catch (e) { continue; }
+    if (!o || o.type !== 'user' || o.isSidechain || o.isMeta || !o.message) continue;
+    const c = o.message.content;
+    const t = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((x) => x && x.type === 'text') || {}).text : '';
+    if (typeof t === 'string' && t && !t.startsWith(SETUP_PROMPT)) return false;
+  }
+  return true;
+}
+
 // 세션의 시작 크기: 사람이 준 첫 질문에 대한 첫 답의 크기(0 = 아직 없음). Watchtower가 모델을 정하려고 보낸 한 단어 질문의 답(약 31k)은 뺀다
 function startSize(file) {
   let fd;
@@ -530,6 +553,7 @@ How a leader should work:
     the worker stopped without reporting: run "wt-orch list" and check it. Leader commands also print a
     "Stalled:" line when a task is still in progress but its worker has been idle for 10 minutes or is not
     running, with no report. Closing a worker marks its tasks still in progress as failed (closed without a report).
+    If the worker was never sent a message (opened to try something, or by mistake), its tasks are removed instead.
   - A worker that changes files works in its own git worktree: open it with --worktree. A worker that only reads,
     measures or runs things in the main folder (and needs files git ignores) opens without it.
   - A worker waiting for a permission prompt needs the user, not you: leader commands and wt-orch watch print a
@@ -765,14 +789,18 @@ async function main(argv, env, home, io) {
     }
     const r = await sendRequest({ v: 1, op: 'close', leader: me, worker: w.sid }, home);
     if (!r.ok) return fail(r.error || 'could not close the worker');
-    // 보고 없이 닫힌 일은 실패로 적는다: 하는 중으로 남겨 두면 장부가 영영 맞지 않는다
+    // 보고 없이 닫힌 일은 실패로 적는다: 하는 중으로 남겨 두면 장부가 영영 맞지 않는다.
+    // 다만 글을 한 번도 받지 않은 일꾼(시험으로 열었다 닫음 등)의 일은 시작도 안 했으므로 실패로 남기지 않고 장부에서 지운다
     const dropped = [];
+    const removed = [];
+    const unused = neverMessaged(w.sid, w.cwd, home);
     updateLedger(me, home, (x) => {
-      for (const t of x.tasks) if (t.worker === w.sid && t.status === 'doing') { t.status = 'failed'; t.noReport = true; t.checked = Date.now(); dropped.push(t.n); }
-      if (!dropped.length) return false;
+      for (const t of x.tasks) if (t.worker === w.sid && t.status === 'doing') { if (unused) removed.push(t.n); else { t.status = 'failed'; t.noReport = true; t.checked = Date.now(); dropped.push(t.n); } }
+      if (removed.length) x.tasks = x.tasks.filter((t) => !removed.includes(t.n));
+      if (!dropped.length && !removed.length) return false;
       return undefined;
     });
-    out(`Closed "${w.name}".${r.tabsLeft ? ` (${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand, or run "wt-orch close" on it again.)` : r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no report and is now failed (closed without a report).` : ''}`);
+    out(`Closed "${w.name}".${r.tabsLeft ? ` (${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand, or run "wt-orch close" on it again.)` : r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no report and is now failed (closed without a report).` : ''}${removed.length ? ` It was never sent a message, so task ${removed.join(', ')} was never started and is removed from the task list.` : ''}`);
     return 0;
   }
 
