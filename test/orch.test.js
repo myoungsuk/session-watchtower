@@ -102,7 +102,13 @@ test('대장이 open하면 그 모델로 세션을 만들어 탭으로 열고, �
   // 대장 탭의 권한 모드(Claude Code 패널이 세션마다 적어 두는 파일)를 새 일꾼도 쓴다
   fs.mkdirSync(modesDir, { recursive: true });
   fs.writeFileSync(path.join(modesDir, LEADER + '.json'), JSON.stringify({ mode: 'auto', updatedAt: 1 }));
-  const r = await run(['open', '--model', 'sonnet', '--title', '조사 일꾼'], LEADER);
+  // 사용자는 대장 탭을 보고 있다. 일꾼 탭은 열리면서 앞으로 온다(Claude Code 동작)
+  const P = 'mainThreadWebview-claudeVSCodePanel';
+  stub.setTabs([[{ label: '시험대장', viewType: P, active: true }]]);
+  const onCommand = stub.state.onCommand;
+  stub.state.onCommand = (id, sid) => { onCommand(id, sid); if (id === 'claude-vscode.editor.open' && sid !== LEADER) stub.setTabs([[{ label: '시험대장', viewType: P }, { label: '조사 일꾼', viewType: P, active: true }]]); };
+  let r;
+  try { r = await run(['open', '--model', 'sonnet', '--title', '조사 일꾼'], LEADER); } finally { stub.state.onCommand = onCommand; stub.setTabs([]); }
   assert.strictEqual(r.code, 0, r.err);
   assert.match(r.out, /Opened worker "조사 일꾼" \(model sonnet, permission mode auto like yours\)/);
   assert.strictEqual(modeOf(orch.readLedger(LEADER, home).workers[0].sid), 'auto', '일꾼 탭도 대장과 같은 모드로 열린다');
@@ -120,6 +126,8 @@ test('대장이 open하면 그 모델로 세션을 만들어 탭으로 열고, �
   const text = fs.readFileSync(path.join(projDir, worker1 + '.jsonl'), 'utf8');
   assert.ok(text.includes('"entrypoint":"cli"') && !text.includes('sdk-cli'), '패널에서 열 수 있게 표시를 바꾼다');
   assert.ok(stub.calls.some((c) => c[0] === 'claude-vscode.editor.open' && c[1] === worker1), '탭으로 연다');
+  const opens = stub.calls.filter((c) => c[0] === 'claude-vscode.editor.open').map((c) => c[1]);
+  assert.deepStrictEqual(opens.slice(-2), [worker1, LEADER], '일꾼이 뜬 뒤 사용자가 보던 대장 탭을 다시 앞으로 가져온다');
   const shim = path.join(home, '.claude', 'session-watchtower', 'bin', 'wt-orch');
   assert.ok(fs.existsSync(shim) && (fs.statSync(shim).mode & 0o111), '명령 파일을 둔다');
 });
@@ -753,8 +761,12 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
     const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '트리 일꾼' && !x.closedAt);
     assert.strictEqual(w.worktree, m[1]);
     // worktree 없이 같은 폴더에 열면 함께 쓰는 일꾼을 알린다(worktree 일꾼은 빼고)
+    // 사용자가 대장 탭이 아닌 파일을 보고 있었으면 대장 탭을 앞으로 가져오지 않는다
+    stub.setTabs([[{ label: '시험대장', viewType: 'mainThreadWebview-claudeVSCodePanel' }, { label: 'README', active: true }]]);
     const o = await run(['open', '--model', 'sonnet', '--title', '같은폴더 일꾼'], LEADER);
+    stub.setTabs([]);
     assert.strictEqual(o.code, 0, o.err);
+    assert.notStrictEqual(stub.calls.filter((c) => c[0] === 'claude-vscode.editor.open').pop()[1], LEADER, '대장 탭을 보고 있지 않았으면 그대로 둔다');
     assert.doesNotMatch(o.out, /also works? in this folder/, 'worktree 일꾼은 함께 쓰는 일꾼이 아니다');
     const o2 = await run(['open', '--model', 'sonnet', '--title', '둘째 일꾼'], LEADER);
     assert.strictEqual(o2.code, 0, o2.err);

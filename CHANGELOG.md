@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.3
+
+- **Opening a worker no longer leaves you on the worker's tab.** Claude Code brings a newly opened conversation tab to the front and has no way to open it in the background, so every `wt-orch open` took you away from the lead's tab you were reading. If you were looking at the lead's tab, Watchtower now brings it back once the worker is running. If you moved to another tab in the meantime, it is left alone.
+
 ## 0.58.2
 
 - **Closing a worker closes all of its tabs.** Opening a worker again from the session list can make a second tab of the same conversation, and `wt-orch close` closed only one of them, so a tab stayed open while the lead was told it was closed. Now every tab of the worker is closed, the tabs are counted again afterwards, and if one is still open the lead is told so instead of *Closed*. Running `wt-orch close` again on a worker that is already closed closes only its leftover tabs; the task list stays as it was.

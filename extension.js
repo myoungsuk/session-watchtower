@@ -4533,6 +4533,9 @@ async function orchOpen(id, req, leaderLive) {
   joinLeaderGroup(req.leader, leaderTitle, made.sid, role);
   const mode = copyLeaderMode(req.leader, made.sid);
   requestScan(true);
+  // 일꾼 탭은 열리면서 앞으로 와 사용자가 보던 대장 탭을 가린다(Claude Code의 탭 열기 명령에 포커스를 두는 인자가 없다)
+  const fromLeader = activeClaudeTab();
+  const backToLeader = !!(fromLeader && tabLabelMatches(leaderTitle, fromLeader.label));
   await openClaudeSession(made.sid);
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
   let live = null;
@@ -4541,6 +4544,10 @@ async function orchOpen(id, req, leaderLive) {
     if (live) break;
     await new Promise((r) => setTimeout(r, 500));
   }
+  // 대장 탭을 보고 있었으면, 일꾼이 뜬 뒤(숨은 탭에서 세션이 뜨는지 확인 못 해 기다린 뒤) 대장 탭을 다시 앞으로 가져온다.
+  // 그사이 사용자가 다른 탭으로 옮겼으면 그대로 둔다
+  const front = backToLeader && activeClaudeTab();
+  if (front && tabLabelMatches(title, front.label)) await openClaudeSession(req.leader);
   const name = (live && live.name) || title;
   const folder = (live && live.cwd) || (wt ? wt.path : cwd);
   // worktree 없이 같은 폴더에서 일하는 다른 열린 일꾼(둘 다 파일을 고치면 서로 덮어쓴다)
