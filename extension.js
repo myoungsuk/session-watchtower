@@ -4192,12 +4192,14 @@ function runClaudeOnce(bin, args, cwd, input) {
 }
 
 // claude -p로 모델을 정한 새 세션을 만들고 패널에서 열 수 있게 표시를 바꾼다. { sid } 또는 { error: 사람이 읽을 이유 }
-async function createModelSession(model, title, folder) {
+// worktree: 이름을 주면 claude -w로 새 git worktree(<저장소>/.claude/worktrees/<이름>, 브랜치 worktree-<이름>)에서 세션을 시작한다.
+// 패널이 이 세션을 이어 열면 Claude Code가 그 worktree에서 띄운다(CLI --resume으로 확인, 2.1.347)
+async function createModelSession(model, title, folder, worktree) {
   const sid = crypto.randomUUID();
   const bin = claudeBin();
   const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
   // 첫 답은 도구·MCP 서버 없이 받는다(빠르고 싸다). 이어 연 패널은 평소대로 도구와 MCP를 쓴다
-  const args = ['-p', '--model', model, '--session-id', sid, ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
+  const args = ['-p', '--model', model, '--session-id', sid, ...(worktree ? ['-w', worktree] : []), ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
   const r = await runClaudeOnce(bin, args, folder, NEW_MODEL_PROMPT);
   const file = findSessionLog(sid);
   if (r.err || !file) {
@@ -4303,6 +4305,56 @@ function toggleGroupOrch(id) {
   updateGroups((d) => { const g = d.groups.find((x) => x.id === id); if (!g) return false; if (on) g.orch = true; else delete g.orch; });
   if (on) installOrchShim();
   vscode.window.setStatusBarMessage(on ? L('Orchestration is on for the group "{0}".', cur.name) : L('Orchestration is off for the group "{0}".', cur.name), 4000);
+  if (on) toggleWakeHook(true); // 아직 없으면 넣을지 한 번 묻는다
+}
+
+// 대장 깨우기 훅: 이 폴더의 .claude/settings.local.json에 Stop 훅(asyncRewake)을 넣는다. 대장이 턴을 끝낼 때마다 Claude Code가
+// wt-orch hook-stop을 백그라운드로 돌리고, 일꾼이 사용자를 기다리거나 멈추면 그 명령이 2로 끝나며 쉬고 있던 대장을 깨운다.
+// 대장이 아닌 세션에서는 바로 끝난다. 남의 설정 파일을 고치는 일이라 사용자가 고를 때만 넣는다(그룹 스위치를 켤 때 묻거나 명령)
+const WAKE_HOOK_TIMEOUT_S = 86400;
+const settingsLocalOf = (folder) => path.join(folder, '.claude', 'settings.local.json');
+function wakeHookEntry() {
+  const shim = orchShimPath();
+  return process.platform === 'win32'
+    ? { type: 'command', shell: 'powershell', asyncRewake: true, timeout: WAKE_HOOK_TIMEOUT_S, command: `& '${shim}' hook-stop; exit $LASTEXITCODE` }
+    : { type: 'command', asyncRewake: true, timeout: WAKE_HOOK_TIMEOUT_S, command: `"${shim}" hook-stop` };
+}
+// 훅을 넣거나(on) 뺀다. 바뀌었으면 true, 그대로면 false, 설정 파일을 읽을 수 없으면 { error }
+function setWakeHook(folder, on) {
+  const f = settingsLocalOf(folder);
+  let d = {};
+  try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return { error: L('Could not read {0}: {1}', f, String(e.message || e)) }; }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { error: L('Could not read {0}: {1}', f, 'not a JSON object') };
+  const hooks = d.hooks && typeof d.hooks === 'object' ? d.hooks : {};
+  const stop = Array.isArray(hooks.Stop) ? hooks.Stop : [];
+  const has = stop.some((x) => orch.WAKE_HOOK_RE.test(JSON.stringify(x)));
+  if (has === on) return false;
+  hooks.Stop = on ? [...stop, { hooks: [wakeHookEntry()] }] : stop.filter((x) => !orch.WAKE_HOOK_RE.test(JSON.stringify(x)));
+  if (!hooks.Stop.length) delete hooks.Stop;
+  d.hooks = hooks;
+  if (!Object.keys(hooks).length) delete d.hooks;
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const tmp = f + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(d, null, 2) + '\n');
+    fs.renameSync(tmp, f);
+  } catch (e) { return { error: String((e && e.message) || e) }; }
+  if (on) installOrchShim();
+  return true;
+}
+async function toggleWakeHook(ask) {
+  const folder = mcpFolder();
+  if (!folder) return vscode.window.showInformationMessage(L('Open a folder first; the new session works in it.'));
+  const has = orch.wakeHookFor(folder, HOME);
+  const what = L('Wake the lead automatically: Claude Code then watches the workers each time the lead\'s turn ends and wakes the lead when a worker waits for you or stalls. This adds a Stop hook to {0}.', settingsLocalOf(folder));
+  if (ask && has) return undefined;
+  const add = L('Add the hook'), remove = L('Remove the hook');
+  const pick = await vscode.window.showInformationMessage(has ? L('The lead wake-up hook is on for this folder. Remove it?') : what, ...(has ? [remove] : [add]));
+  if (!pick) return undefined;
+  const r = setWakeHook(folder, !has);
+  if (r && r.error) return vscode.window.showWarningMessage(r.error);
+  vscode.window.setStatusBarMessage(has ? L('The lead wake-up hook is off for this folder.') : L('The lead wake-up hook is on for this folder.'), 5000);
+  return undefined;
 }
 
 // 사용 한도가 설정값 이상이면 그 이유(새 일꾼을 열지 않는다). 설정이 0이면 보지 않는다. 모델별 한도는 그 모델 이름이 들어간 것만 본다
@@ -4386,8 +4438,15 @@ async function orchOpen(id, req, leaderLive) {
   const why = orch.checkOpen(req, HOME, c.maxWorkers) || orchUsageBlock(req.model, c.usageLimit) || orch.reserveWorker(req.leader, HOME, id, title, c.maxWorkers, role);
   if (why) return orch.respond(id, HOME, { ok: false, error: why });
   const cwd = workspaceRootOf(leaderLive.cwd);
+  // --worktree: 파일을 고치는 일꾼끼리 서로 덮어쓰지 않게 새 worktree에서 시작한다(git 저장소일 때만)
+  let wt = null;
+  if (req.worktree) {
+    if (!fs.existsSync(path.join(cwd, '.git'))) { orch.dropReservation(req.leader, HOME, id); return orch.respond(id, HOME, { ok: false, error: `${cwd} is not the top of a git repository, so there is no worktree to make. Open the worker without --worktree.` }); }
+    const name = 'orch-' + id.slice(0, 8);
+    wt = { name, branch: 'worktree-' + name, path: path.join(cwd, '.claude', 'worktrees', name) };
+  }
   let made;
-  try { made = await createModelSession(req.model, title, cwd); } catch (e) { made = { error: String((e && e.message) || e) }; }
+  try { made = await createModelSession(req.model, title, cwd, wt && wt.name); } catch (e) { made = { error: String((e && e.message) || e) }; }
   if (made.error) { orch.dropReservation(req.leader, HOME, id); return orch.respond(id, HOME, { ok: false, error: made.error }); }
   const leaderTitle = (sessionBySid(req.leader) || {}).title || leaderLive.name;
   joinLeaderGroup(req.leader, leaderTitle, made.sid, role);
@@ -4402,10 +4461,13 @@ async function orchOpen(id, req, leaderLive) {
     await new Promise((r) => setTimeout(r, 500));
   }
   const name = (live && live.name) || title;
-  orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, role, model: req.model, cwd, leaderName: leaderLive.name }, id);
+  const folder = (live && live.cwd) || (wt ? wt.path : cwd);
+  // worktree 없이 같은 폴더에서 일하는 다른 열린 일꾼(둘 다 파일을 고치면 서로 덮어쓴다)
+  const sharedWith = wt ? [] : orch.openWorkers(orch.readLedger(req.leader, HOME)).filter((x) => !x.pending && !x.worktree && x.cwd && path.resolve(x.cwd) === path.resolve(folder)).map((x) => ((sessionBySid(x.sid) || {}).title || x.name));
+  orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, role, model: req.model, cwd: folder, worktree: wt ? wt.name : '', leaderName: leaderLive.name }, id);
   // 새 일꾼은 CLAUDE.md와 대장의 첫 메시지만 안다. 프로젝트 안내(CLAUDE.md)가 없으면 대장에게 알린다
   const guide = ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')].some((f) => { try { return fs.statSync(path.join(cwd, f)).isFile(); } catch { return false; } });
-  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd, mode });
+  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd, mode, folder: live ? live.cwd : '', ...(wt ? { worktree: wt } : {}), sharedWith });
 }
 
 // 일꾼 역할 바꾸기: 장부와 그룹(대장 그룹에 있는 그 일꾼만)을 같이 바꾼다
@@ -6027,6 +6089,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeSessionChanges.pickArchiveAfter', pickArchiveAfter),
     vscode.commands.registerCommand('claudeSessionChanges.pickNewSessionTool', pickNewSessionTool),
     vscode.commands.registerCommand('claudeSessionChanges.newSessionWithModel', () => newClaudeSessionWithModel()),
+    vscode.commands.registerCommand('claudeSessionChanges.wakeLeadHook', () => toggleWakeHook(false)),
     vscode.commands.registerCommand('claudeSessionChanges.searchConversations', (q) => searchConversations(typeof q === 'string' ? q : '')),
     vscode.commands.registerCommand('claudeSessionChanges.renameSession', (arg) => renameSession(arg)),
     vscode.commands.registerCommand('claudeSessionChanges.createGroup', () => createGroup()),
@@ -6104,4 +6167,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { setWakeHook: (f, on) => setWakeHook(f, on), wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

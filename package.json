@@ -2,7 +2,7 @@
   "name": "session-watchtower",
   "displayName": "Watchtower: Sessions & Orchestration for Claude Code",
   "description": "%description%",
-  "version": "0.56.1",
+  "version": "0.57.0",
   "scripts": {
     "test": "node --test --test-timeout=180000 test/*.test.js",
     "shot": "bash tools/screenshot/run.sh"
@@ -98,6 +98,11 @@
       {
         "command": "claudeSessionChanges.newSessionWithModel",
         "title": "%command.newSessionWithModel%",
+        "category": "Watchtower"
+      },
+      {
+        "command": "claudeSessionChanges.wakeLeadHook",
+        "title": "%command.wakeLeadHook%",
         "category": "Watchtower"
       },
       {

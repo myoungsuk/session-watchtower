@@ -196,6 +196,53 @@ function watchPid(leader, home) {
   try { process.kill(pid, 0); return pid; } catch (e) { return e && e.code === 'EPERM' ? pid : 0; }
 }
 
+// 대장 폴더(또는 그 위 폴더)나 사용자 설정에 깨우기 훅(Stop, asyncRewake, wt-orch hook-stop)이 있는가.
+// 있으면 대장이 턴을 끝낼 때마다 Claude Code가 watch를 다시 걸어 주므로 "Watch: not running"을 보이지 않는다
+const WAKE_HOOK_RE = /session-watchtower[\\/]+bin[\\/]+wt-orch(\.cmd)?\b.{0,12}hook-stop/;
+function wakeHookFor(cwd, home) {
+  const files = [path.join(home || os.homedir(), '.claude', 'settings.json')];
+  for (let d = cwd ? path.resolve(cwd) : ''; d; ) {
+    files.push(path.join(d, '.claude', 'settings.local.json'), path.join(d, '.claude', 'settings.json'));
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  return files.some((f) => { try { return WAKE_HOOK_RE.test(fs.readFileSync(f, 'utf8')); } catch (e) { return false; } });
+}
+
+// watch의 몸통: 사용자에게 전할 새 알림이 생기면 그 줄들을, 대장이 끝났거나(onlyWithWorkers면 열린 일꾼이 없어졌을 때도) null을 돌려준다.
+// 한 대장에 하나만 돈다(pid 파일). 이미 돌고 있으면 { already: pid }
+async function watchLoop(me, home, onlyWithWorkers) {
+  const other = watchPid(me, home);
+  if (other) return { already: other };
+  const pf = watchPidFile(me, home);
+  fs.mkdirSync(path.dirname(pf), { recursive: true });
+  fs.writeFileSync(pf, String(process.pid));
+  const cleanup = () => { try { if (fs.readFileSync(pf, 'utf8').trim() === String(process.pid)) fs.unlinkSync(pf); } catch (e) { /* 이미 없음 */ } };
+  // TaskStop·훅 시간 초과 등으로 끝나도 pid 파일을 남기지 않는다(남으면 다른 프로세스가 그 번호를 받아 '이미 보는 중'으로 잘못 볼 수 있다)
+  const onSignal = () => { cleanup(); process.exit(0); };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  let goneSince = 0;
+  try {
+    for (;;) {
+      const live = liveSessions(home);
+      // 대장 세션이 끝났으면 깨울 사람이 없다: 조용히 끝낸다(잠깐 못 읽은 것과 구별하려고 GONE_MS를 기다린다)
+      if (!live.has(me)) { goneSince = goneSince || Date.now(); if (Date.now() - goneSince > GONE_MS) return { lines: null }; } else goneSince = 0;
+      const d = readLedger(me, home);
+      if (onlyWithWorkers && !openWorkers(d).length) return { lines: null };
+      const alerts = leaderAlerts(d, live);
+      const fresh = markSeen(me, home, alerts);
+      if (fresh.length) return { lines: alerts.filter((a) => fresh.includes(a.key)).map((a) => a.line) };
+      await sleep(WATCH_MS);
+    }
+  } finally {
+    process.removeListener('SIGTERM', onSignal);
+    process.removeListener('SIGINT', onSignal);
+    cleanup();
+  }
+}
+
 // 세션의 대화 크기: 마지막 응답에 들어간 토큰(새 질문마다 다시 읽는 양)과 자동 압축 기준. 기록을 못 찾으면 null.
 // 확장의 상태 표시줄과 같은 계산(scanner.js)을 쓴다. 기록은 연 폴더의 프로젝트 폴더에 있고, worktree로 옮긴 일꾼은 다른 폴더일 수 있어 찾아본다
 function convSize(sid, cwd, home) {
@@ -321,7 +368,7 @@ function recordWorker(leader, home, w, id) {
   return updateLedger(leader, home, (d) => {
     if (w.leaderName) d.leaderName = w.leaderName;
     d.workers = d.workers.filter((x) => x.sid !== 'pending:' + id);
-    d.workers.push({ sid: w.sid, name: w.name || w.title, title: w.title, role: oneLine(w.role, ROLE_MAX), model: w.model, cwd: w.cwd || '', openedAt: Date.now(), closedAt: 0 });
+    d.workers.push({ sid: w.sid, name: w.name || w.title, title: w.title, role: oneLine(w.role, ROLE_MAX), model: w.model, cwd: w.cwd || '', ...(w.worktree ? { worktree: w.worktree } : {}), openedAt: Date.now(), closedAt: 0 });
   });
 }
 
@@ -386,7 +433,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const k = a.slice(2);
-      if (k === 'force' || k === 'json' || k === 'no-handoff') opt[k] = true;
+      if (k === 'force' || k === 'json' || k === 'no-handoff' || k === 'worktree') opt[k] = true;
       else opt[k] = argv[++i];
     } else pos.push(a);
   }
@@ -415,9 +462,12 @@ Only the lead of a group can open workers, and only while that group's Orchestra
 (the user makes the group and the lead in the Sessions view; outside a group, work as a single session).
 
 Leader commands (run in the leader session):
-  wt-orch open --model <sonnet|opus|...> --title "<short name>" [--role "<role>"] --task "<task, one line>"
+  wt-orch open --model <sonnet|opus|...> --title "<short name>" [--role "<role>"] [--worktree] --task "<task, one line>"
       Opens a new Claude Code tab with that model in this VS Code window, adds it to your group with that role
       (default: worker), writes the task in the task list (status doing) and prints its name.
+      --worktree: the worker starts in its own new git worktree (.claude/worktrees/<name>, its own branch).
+      Give it to every worker that changes tracked files, so two workers never overwrite each other's changes.
+      Files git ignores (data, build output, local settings) are not in the worktree.
       Then give it the work with SendMessage (to: that name, notify_when_idle: true).
       Always give --task: without it the board does not know what the worker is doing.
       Opening takes up to 3 minutes: run it with a Bash timeout of 300000 ms.
@@ -428,6 +478,8 @@ Leader commands (run in the leader session):
       It ends, and so wakes you up, when a worker starts waiting for the user or a task stalls, and prints the
       Waiting: or Stalled: line. Tell the user, then start it again. Leader commands print "Watch: not running"
       while you have open workers and no watch.
+      Not needed when the user turned on "Watchtower: Wake the lead automatically" for this folder: then Claude Code
+      runs the watch for you each time your turn ends and wakes you the same way (a "Watchtower wake-up" message).
   wt-orch close "<worker>" [--force] [--handoff <file> | --no-handoff]
       Close the worker's tab and take it out of the group (the task list keeps it). Refused while it is busy (unless --force) and while it has no handoff file
       (unless you give one or say --no-handoff). Its git worktree and branch are kept.
@@ -476,11 +528,12 @@ How a leader should work:
     the worker stopped without reporting: run "wt-orch list" and check it. Leader commands also print a
     "Stalled:" line when a task is still in progress but its worker has been idle for 10 minutes or is not
     running, with no report. Closing a worker marks its tasks still in progress as failed (closed without a report).
-  - A worker that changes files should work in its own git worktree (tell it to use EnterWorktree).
+  - A worker that changes files works in its own git worktree: open it with --worktree. A worker that only reads,
+    measures or runs things in the main folder (and needs files git ignores) opens without it.
   - A worker waiting for a permission prompt needs the user, not you: leader commands and wt-orch watch print a
-    "Waiting:" line for it; tell the user which tab to open. Keep wt-orch watch running in the background while
-    you have open workers: the user may watch only your tab, and without it you hear of a waiting worker only
-    at your next command.
+    "Waiting:" line for it; tell the user which tab to open. Unless the wake-up hook is on, keep wt-orch watch
+    running in the background while you have open workers: the user may watch only your tab, and without it you
+    hear of a waiting worker only at your next command.
   - Workers cannot open workers. A new worker starts in your permission mode, so your messages
     do not wait for approval there. If you switch mode later, open workers keep theirs.
 First message to a new worker (short: point to files, do not paste them):
@@ -498,7 +551,8 @@ First message to a new worker (short: point to files, do not paste them):
    When you finish: update the Ledger, write a short handoff file (what you did and where, what is left, what you decided and why)
    outside your worktree if you use one, run  wt-orch report done|failed|blocked \\"<result in plain words>\\" --handoff <file>
    and then SendMessage the result to <leader name>: what you changed and where, why, how you checked it,
-   and what is left (a few lines; the leader reports it to the user from this message). If you change files, use EnterWorktree first."`;
+   and what is left (a few lines; the leader reports it to the user from this message).
+   <If you opened it without --worktree and it may change files:> If you change files, use EnterWorktree first."`;
 
 async function main(argv, env, home, io) {
   const { pos, opt } = parseArgs(argv);
@@ -525,7 +579,8 @@ async function main(argv, env, home, io) {
     for (const a of alerts) out(a.line);
     markSeen(me, home, alerts); // 여기서 본 알림으로 watch가 다시 깨우지 않는다
     // 일꾼이 있는데 watch가 없으면, 일꾼이 사용자를 기다리거나 멈춰도 대장이 다음 명령 때까지 모른다
-    if ((openWorkers(d0).length || cmd === 'open') && !watchPid(me, home)) out('Watch: not running. Start "~/.claude/session-watchtower/bin/wt-orch watch" with Bash run_in_background, so you wake up when a worker waits for the user or stalls.');
+    const me0 = live0.get(me);
+    if ((openWorkers(d0).length || cmd === 'open') && !watchPid(me, home) && !wakeHookFor((me0 && me0.cwd) || env.CLAUDE_PROJECT_DIR, home)) out('Watch: not running. Start "~/.claude/session-watchtower/bin/wt-orch watch" with Bash run_in_background, so you wake up when a worker waits for the user or stalls. (Or ask the user to turn on "Watchtower: Wake the lead automatically" once for this folder.)');
     // 길어진 대화: 답할 때마다 통째로 다시 읽으므로 일꾼은 일이 끝나면 닫고, 대장은 일을 넘기거나 압축을 권한다
     for (const wk of openWorkers(d0)) {
       const s = live0.get(wk.sid);
@@ -547,7 +602,7 @@ async function main(argv, env, home, io) {
     if (opt.task !== undefined && !task) return fail('give the task in one line: --task "<task>"');
     const why = checkOpen({ leader: me, model, title, role }, home);
     if (why) return fail(why);
-    const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role }, home);
+    const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role, ...(opt.worktree ? { worktree: true } : {}) }, home);
     if (!r.ok) return fail(r.error || 'could not open the worker');
     let n = 0;
     if (task && r.sid) {
@@ -560,6 +615,12 @@ async function main(argv, env, home, io) {
     out(`Opened worker "${r.title}" (model ${r.model}${r.role ? ', role ' + r.role : ''}${r.mode ? ', permission mode ' + r.mode + ' like yours' : ''}).`);
     if (n) out(`Task ${n} -> ${r.name}: ${task}`);
     out(`Send it work with SendMessage to: ${r.name}   (set notify_when_idle: true)`);
+    if (r.worktree) {
+      out(`Worktree: ${r.worktree.path} (branch ${r.worktree.branch}). Files git ignores are not there; tell the worker where to find any it needs.`);
+      if (r.folder && path.resolve(r.folder) !== path.resolve(r.worktree.path)) out(`Note: the tab started in ${r.folder}, not in its worktree. Tell the worker to use EnterWorktree with the name ${r.worktree.name} before it changes files.`);
+    } else if (r.sharedWith && r.sharedWith.length) {
+      out(`Note: ${r.sharedWith.join(', ')} also work${r.sharedWith.length > 1 ? '' : 's'} in this folder without a worktree. If more than one of them changes files, they overwrite each other: open file-changing workers with --worktree.`);
+    }
     if (r.guide === false) out(`Note: ${r.cwd || 'the project folder'} has no CLAUDE.md, so the worker starts without a project guide. Before giving work, write a short one (what the project is, folders, build and test, where decisions are written; 30 to 60 lines) or name a guide file under "Read first" in your first message.`);
     return 0;
   }
@@ -596,36 +657,22 @@ async function main(argv, env, home, io) {
 
   if (cmd === 'watch') {
     if (!fs.existsSync(ledgerFile(me, home))) return fail('nothing to watch yet: start the watch after your first "wt-orch open".');
-    const other = watchPid(me, home);
-    if (other) { out(`Already watching (process ${other}). Nothing to do.`); return 0; }
-    const pf = watchPidFile(me, home);
-    fs.mkdirSync(path.dirname(pf), { recursive: true });
-    fs.writeFileSync(pf, String(process.pid));
-    const cleanup = () => { try { if (fs.readFileSync(pf, 'utf8').trim() === String(process.pid)) fs.unlinkSync(pf); } catch (e) { /* 이미 없음 */ } };
-    // TaskStop 등으로 끝나도 pid 파일을 남기지 않는다(남으면 다른 프로세스가 그 번호를 받아 '이미 보는 중'으로 잘못 볼 수 있다)
-    const onSignal = () => { cleanup(); process.exit(0); };
-    process.once('SIGTERM', onSignal);
-    process.once('SIGINT', onSignal);
-    let goneSince = 0;
-    try {
-      for (;;) {
-        const live = liveSessions(home);
-        // 대장 세션이 끝났으면 깨울 사람이 없다: 조용히 끝낸다(잠깐 못 읽은 것과 구별하려고 GONE_MS를 기다린다)
-        if (!live.has(me)) { goneSince = goneSince || Date.now(); if (Date.now() - goneSince > GONE_MS) return 0; } else goneSince = 0;
-        const alerts = leaderAlerts(readLedger(me, home), live);
-        const fresh = markSeen(me, home, alerts);
-        if (fresh.length) {
-          for (const a of alerts) if (fresh.includes(a.key)) out(a.line);
-          out('Tell the user what needs them, then start "wt-orch watch" again with Bash run_in_background.');
-          return 0;
-        }
-        await sleep(WATCH_MS);
-      }
-    } finally {
-      process.removeListener('SIGTERM', onSignal);
-      process.removeListener('SIGINT', onSignal);
-      cleanup();
-    }
+    const r = await watchLoop(me, home, false);
+    if (r.already) { out(`Already watching (process ${r.already}). Nothing to do.`); return 0; }
+    if (!r.lines) return 0;
+    for (const l of r.lines) out(l);
+    out('Tell the user what needs them, then start "wt-orch watch" again with Bash run_in_background.');
+    return 0;
+  }
+
+  // 깨우기 훅(Claude Code Stop 훅, asyncRewake): 대장이 턴을 끝낼 때마다 Claude Code가 부른다. 대장이 아니거나 열린 일꾼이 없거나
+  // 이미 보는 중이면 바로 0으로 끝난다. 사용자에게 전할 일이 생기면 그 줄을 stderr에 쓰고 2로 끝나 쉬고 있던 대장을 깨운다
+  if (cmd === 'hook-stop') {
+    if (!fs.existsSync(ledgerFile(me, home)) || !openWorkers(readLedger(me, home)).length) return 0;
+    const r = await watchLoop(me, home, true);
+    if (r.already || !r.lines) return 0;
+    w.err('Watchtower wake-up (not an error in your work):\n' + r.lines.join('\n') + '\nTell the user which tab needs them. You need not start wt-orch watch: this hook starts it again when your turn ends.\n');
+    return 2;
   }
 
   if (cmd === 'report') {
@@ -724,7 +771,7 @@ async function main(argv, env, home, io) {
 
 module.exports = {
   MAX_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
-  ledgerOfWorker, liveSessions, stateText, stalledTasks, leaderAlerts, watchPid, convSize, GROW_LARGE, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
+  ledgerOfWorker, liveSessions, stateText, stalledTasks, leaderAlerts, watchPid, wakeHookFor, WAKE_HOOK_RE, convSize, GROW_LARGE, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
 if (require.main === module) {

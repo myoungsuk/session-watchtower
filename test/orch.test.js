@@ -584,6 +584,118 @@ test('watch: 일꾼이 사용자를 기다리면 끝나며 Waiting 줄을 찍고
   assert.strictEqual((await run(['close', '깨우기 일꾼', '--no-handoff'], LEADER)).code, 0);
 });
 
+test('hook-stop: 대장 깨우기 훅. 대장이 아니거나 열린 일꾼이 없으면 바로 0, 일꾼이 기다리면 2로 끝나며 stderr로 알린다', async () => {
+  const HL = '12121212-1111-4222-8333-444444444444';
+  const HW = '34343434-1111-4222-8333-444444444444';
+  const hook = (sid) => {
+    const err = [];
+    const p = orch.main(['hook-stop'], { CLAUDE_CODE_SESSION_ID: sid }, home, { out: () => {}, err: (s) => err.push(s) });
+    return { p, err };
+  };
+  assert.strictEqual(await hook(HL).p, 0, '장부가 없으면(대장이 아닌 세션) 바로 끝난다');
+  orch.recordWorker(HL, home, { sid: HW, name: '훅 일꾼', title: '훅 일꾼', role: '', model: 'sonnet', cwd: project }, 'hookreq');
+  liveSession(HL, '훅 대장');
+  liveSession(HW, '훅 일꾼');
+  const a = hook(HL);
+  let done = false;
+  a.p.then(() => { done = true; });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.strictEqual(done, false, '알릴 것이 없으면 기다린다');
+  assert.strictEqual(await hook(HL).p, 0, '이미 지켜보는 중이면 둘째는 바로 끝난다');
+  setStatus(HW, 'waiting');
+  for (const n of fs.readdirSync(sessDir)) {
+    const f = path.join(sessDir, n);
+    const x = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (x.sessionId === HW) fs.writeFileSync(f, JSON.stringify({ ...x, waitingFor: 'permission' }));
+  }
+  assert.strictEqual(await a.p, 2, '2로 끝나야 Claude Code가 대장을 깨운다');
+  assert.match(a.err.join(''), /^Watchtower wake-up \(not an error in your work\):\nWaiting: 훅 일꾼 is waiting for the user \(permission\)[\s\S]*this hook starts it again when your turn ends/);
+  assert.strictEqual(orch.watchPid(HL, home), 0, '끝나면 pid 파일을 지운다');
+  // 일꾼이 모두 닫히면 지켜보던 훅도 조용히 끝난다
+  setStatus(HW, 'idle');
+  const b = hook(HL);
+  await new Promise((r) => setTimeout(r, 150));
+  orch.markClosed(HL, home, HW);
+  assert.strictEqual(await b.p, 0);
+  assert.strictEqual(await hook(HL).p, 0, '열린 일꾼이 없으면 바로 끝난다');
+});
+
+test('깨우기 훅 넣기·빼기: 다른 설정은 두고 우리 Stop 훅만 넣고 뺀다. 훅이 있으면 "Watch: not running"을 말하지 않는다', async () => {
+  const f = path.join(project, '.claude', 'settings.local.json');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const other = { permissions: { allow: ['Bash(ls)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo other' }] }] } };
+  fs.writeFileSync(f, JSON.stringify(other));
+  try {
+    assert.strictEqual(orch.wakeHookFor(project, home), false);
+    assert.strictEqual(ext._test.setWakeHook(project, true), true);
+    const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+    assert.deepStrictEqual(d.permissions, other.permissions, '다른 설정은 그대로');
+    assert.strictEqual(d.hooks.Stop.length, 2);
+    assert.deepStrictEqual(d.hooks.Stop[0], other.hooks.Stop[0], '남의 Stop 훅은 그대로');
+    const h = d.hooks.Stop[1].hooks[0];
+    assert.strictEqual(h.asyncRewake, true);
+    assert.ok(h.timeout >= 3600);
+    assert.match(h.command, /session-watchtower\/bin\/wt-orch" hook-stop$/);
+    assert.ok(orch.WAKE_HOOK_RE.test(fs.readFileSync(f, 'utf8')), 'JSON으로 쓴 명령도 알아본다');
+    assert.strictEqual(orch.wakeHookFor(path.join(project, 'sub', 'dir'), home), true, '하위 폴더에서도 위로 올라가 찾는다');
+    assert.strictEqual(ext._test.setWakeHook(project, true), false, '이미 있으면 바꾸지 않는다');
+    // 훅이 있으면 대장 명령이 watch를 켜라고 하지 않는다
+    const o = await run(['open', '--model', 'sonnet', '--title', '훅 있는 일꾼'], LEADER);
+    assert.strictEqual(o.code, 0, o.err);
+    assert.doesNotMatch(o.out, /Watch: not running/);
+    assert.strictEqual((await run(['close', '훅 있는 일꾼', '--no-handoff'], LEADER)).code, 0);
+    assert.strictEqual(ext._test.setWakeHook(project, false), true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')), other, '빼면 원래대로');
+    fs.writeFileSync(f, '{ broken');
+    assert.ok(ext._test.setWakeHook(project, true).error, '읽을 수 없는 파일은 건드리지 않는다');
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), '{ broken');
+    // Windows 훅 명령도 같은 식으로 알아본다
+    assert.ok(orch.WAKE_HOOK_RE.test(JSON.stringify({ command: "& 'C:\\Users\\u\\.claude\\session-watchtower\\bin\\wt-orch.cmd' hook-stop; exit $LASTEXITCODE" })));
+    assert.ok(!orch.WAKE_HOOK_RE.test('"/home/u/.claude/session-watchtower/bin/wt-orch" watch'));
+  } finally {
+    fs.rmSync(path.join(project, '.claude'), { recursive: true, force: true });
+  }
+});
+
+test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 시작하고 장부에 적는다. 탭이 다른 폴더에서 뜨면 알린다', async () => {
+  let r = await run(['open', '--model', 'sonnet', '--title', '트리 일꾼', '--worktree'], LEADER);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.err + r.out, /is not the top of a git repository/);
+  assert.ok(!orch.readLedger(LEADER, home).workers.some((w) => w.pending), '잡아 둔 자리를 비운다');
+  // claude에 넘긴 인자를 적어 두는 가짜
+  const argsFile = path.join(home, 'claude-args.txt');
+  const wrap = path.join(home, 'fake-claude-args');
+  fs.writeFileSync(wrap, `#!/bin/sh\necho "$@" > '${argsFile}'\nexec '${bin}' "$@"\n`);
+  fs.chmodSync(wrap, 0o755);
+  ext._test.setClaudeBin(wrap);
+  fs.mkdirSync(path.join(project, '.git'));
+  try {
+    r = await run(['open', '--model', 'sonnet', '--title', '트리 일꾼', '--worktree'], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    const args = fs.readFileSync(argsFile, 'utf8');
+    const m = args.match(/ -w (orch-[0-9a-f]{8}) /);
+    assert.ok(m, 'claude -w <이름>: ' + args);
+    const wtPath = path.join(project, '.claude', 'worktrees', m[1]);
+    assert.ok(r.out.includes(`Worktree: ${wtPath} (branch worktree-${m[1]})`), r.out);
+    // 가짜 탭은 원래 폴더에서 뜬다: 일꾼에게 EnterWorktree를 시키라고 알린다
+    assert.match(r.out, new RegExp(`Note: the tab started in .*not in its worktree\\. Tell the worker to use EnterWorktree with the name ${m[1]}`));
+    const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '트리 일꾼' && !x.closedAt);
+    assert.strictEqual(w.worktree, m[1]);
+    // worktree 없이 같은 폴더에 열면 함께 쓰는 일꾼을 알린다(worktree 일꾼은 빼고)
+    const o = await run(['open', '--model', 'sonnet', '--title', '같은폴더 일꾼'], LEADER);
+    assert.strictEqual(o.code, 0, o.err);
+    assert.doesNotMatch(o.out, /also works? in this folder/, 'worktree 일꾼은 함께 쓰는 일꾼이 아니다');
+    const o2 = await run(['open', '--model', 'sonnet', '--title', '둘째 일꾼'], LEADER);
+    assert.strictEqual(o2.code, 0, o2.err);
+    assert.match(o2.out, /Note: 같은폴더 일꾼 also works in this folder without a worktree/);
+    for (const t of ['트리 일꾼', '같은폴더 일꾼', '둘째 일꾼']) assert.strictEqual((await run(['close', t, '--no-handoff'], LEADER)).code, 0);
+    assert.match(orch.HELP, /--worktree/);
+  } finally {
+    fs.rmSync(path.join(project, '.git'), { recursive: true, force: true });
+    ext._test.setClaudeBin(bin);
+  }
+});
+
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {
   let r = await run(['help'], '');
   assert.strictEqual(r.code, 0);

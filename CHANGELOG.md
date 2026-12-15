@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.57.0
+
+- **The leader wakes up without re-arming.** New command **Watchtower: Wake the lead automatically** (also offered once when you switch orchestration on) adds a Stop hook to the folder's `.claude/settings.local.json`. Claude Code runs `wt-orch hook-stop` in the background each time the leader's turn ends and wakes the idle leader when a worker starts waiting for you or a task stalls; after that turn the hook starts again by itself. In sessions that are not a leader with open workers it ends at once. Until now the leader had to start `wt-orch watch` again after every wake-up, and a forgotten restart meant no more wake-ups. `wt-orch watch` still works without the hook. Run the command again to remove the hook; other settings and hooks in the file are kept, and a file that is not valid JSON is not touched.
+- **Workers that change files get their own worktree.** `wt-orch open ... --worktree` starts the worker with Claude Code's `-w` in a new git worktree (`.claude/worktrees/orch-<id>`, branch `worktree-orch-<id>`), so two workers no longer overwrite each other's files. The leader is told the path and branch, is told if the tab did not start there, and is told which workers already share the folder when it opens one without `--worktree`. `wt-orch help` asks the leader to use it for every worker that changes files.
+
 ## 0.56.1
 
 - **Turning the extension off no longer starts a new reader thread.** If the old reader thread answered while the extension was shutting down, that answer asked for a new read and started a new thread that nothing stopped, so the process could not end. In the full test suite this made one test file hang for 70 minutes now and then. The phone-board test now fails after 5 seconds, naming what is still alive, instead of hanging.

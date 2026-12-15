@@ -33,6 +33,7 @@
   "command.pickArchiveAfter": "Choose when sessions move to Archived",
   "command.pickNewSessionTool": "Choose what New session opens (Claude Code / Codex)",
   "command.newSessionWithModel": "New Claude Code session with a model you pick…",
+  "command.wakeLeadHook": "Wake the lead automatically (add or remove the hook in this folder)",
   "config.archiveAfter": "When a session in this folder moves to the Archived section: after this long without conversation. \"Same as Claude Code\" follows Claude Code's Archive Inactive Sessions setting. If you archive sessions by hand in Claude Code (that list cannot be read by other extensions), pick a short time such as 1 day so the two lists look alike.",
   "config.archiveAfter.claude": "Same as Claude Code",
   "config.archiveAfter.d1": "1 day",

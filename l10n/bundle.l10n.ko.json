@@ -557,5 +557,12 @@
   "The task list file is not valid JSON: {0}": "작업 목록 파일이 올바른 JSON이 아닙니다: {0}",
   "The task list file cannot be read: {0}": "작업 목록 파일을 읽을 수 없습니다: {0}",
   "The task list file has no \"groups\" or \"items\" list: {0}": "작업 목록 파일에 \"groups\"나 \"items\" 목록이 없습니다: {0}",
-  "Remove \"{0}\" from the group \"{1}\"? The session is not closed; only its place, role and lead badge in this group are removed.": "\"{0}\"을(를) \"{1}\" 그룹에서 뺄까요? 세션은 닫히지 않고, 이 그룹의 자리·역할·대장 표시만 지워집니다."
+  "Remove \"{0}\" from the group \"{1}\"? The session is not closed; only its place, role and lead badge in this group are removed.": "\"{0}\"을(를) \"{1}\" 그룹에서 뺄까요? 세션은 닫히지 않고, 이 그룹의 자리·역할·대장 표시만 지워집니다.",
+  "Could not read {0}: {1}": "{0}을(를) 읽지 못해 바꾸지 않았습니다: {1}",
+  "Wake the lead automatically: Claude Code then watches the workers each time the lead's turn ends and wakes the lead when a worker waits for you or stalls. This adds a Stop hook to {0}.": "대장 자동 깨우기: 대장의 턴이 끝날 때마다 Claude Code가 일꾼을 지켜보다가, 일꾼이 사용자를 기다리거나 멈추면 대장을 깨웁니다. {0}에 Stop 훅을 하나 넣습니다.",
+  "Add the hook": "훅 넣기",
+  "Remove the hook": "훅 빼기",
+  "The lead wake-up hook is on for this folder. Remove it?": "이 폴더에는 대장 깨우기 훅이 들어 있습니다. 뺄까요?",
+  "The lead wake-up hook is off for this folder.": "이 폴더의 대장 깨우기 훅을 뺐습니다.",
+  "The lead wake-up hook is on for this folder.": "이 폴더에 대장 깨우기 훅을 넣었습니다."
 }
