@@ -45,13 +45,13 @@ parentPort.on('message', (msg) => {
     // 읽는 데 오래 걸리면(처음 읽기) 먼저 읽은 세션부터 중간 결과를 보낸다
     const onProgress = (p) => parentPort.postMessage({ type: 'partial', id: msg.id, sessions: p.sessions });
     const res = model.scan({ ...(msg.opts || {}), onProgress });
-    const sig = signature(res.sessions);
+    const sig = signature(res.sessions) + '|' + JSON.stringify(res.tokens || {});
     if (sig === lastSig && !(msg.opts && msg.opts.force)) {
       parentPort.postMessage({ type: 'same', id: msg.id, stats: res.stats });
       return;
     }
     lastSig = sig;
-    parentPort.postMessage({ type: 'result', id: msg.id, sessions: res.sessions, stats: res.stats });
+    parentPort.postMessage({ type: 'result', id: msg.id, sessions: res.sessions, tokens: res.tokens || {}, stats: res.stats });
   } catch (e) {
     parentPort.postMessage({ type: 'error', id: msg.id, message: String((e && e.stack) || e) });
   }

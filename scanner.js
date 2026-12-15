@@ -565,6 +565,7 @@ const TALLY_KEEP_MS = 14 * 86400e3;
 function newTally() {
   return { ino: 0, off: 0, size: 0, i: 0, cw: 0, cr: 0, o: 0, id: '', u: null, seen: 0 };
 }
+const SID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // 파일 이름에 넣는 세션 ID(그 밖의 글자는 받지 않는다)
 
 // 한 응답이 여러 줄(생각·글·도구)로 나뉘어 같은 usage가 되풀이된다: 같은 응답이면 앞 줄 값을 빼고 마지막 값만 남긴다
 function tallyLine(t, line) {
@@ -2400,23 +2401,36 @@ function createModel() {
       const cut = here ? listSince : otherSince;
       return !!cut && s.lastActivity >= cut;
     });
-    bytes += tallySessions(sessions, registry, opts, t0);
+    const tally = tallySessions(sessions, registry, opts, t0);
+    bytes += tally.bytes;
     maybeSave(opts, !!opts.flush);
-    return { sessions, stats: { ms: Date.now() - t0, files: disc.length, bytes } };
+    return { sessions, tokens: tally.extra, stats: { ms: Date.now() - t0, files: disc.length, bytes } };
   }
 
-  // 열린 세션과 지정한 세션(opts.tallySids, 예: 그룹 구성원)의 토큰: 본 기록과 하위 에이전트 기록을 처음부터 센다
+  // 세션 ID → 본 기록 파일. 목록에 없는 세션(예: 닫혀서 보는 기간을 벗어난 일꾼)은 프로젝트 폴더들에서 찾는다
+  const sidFiles = new Map();
+  function mainFileOf(sid, t0) {
+    for (const st of files.values()) if (st.sid === sid && !st.sub && st.agent !== 'codex') return st.file;
+    const hit = sidFiles.get(sid);
+    if (hit && (hit.file || t0 - hit.at < DISCOVERY_MS)) return hit.file;
+    let file = null;
+    let dirs = [];
+    try { dirs = fs.readdirSync(PROJECTS); } catch { dirs = []; }
+    for (const d of dirs) { const f = path.join(PROJECTS, d, sid + '.jsonl'); if (fs.existsSync(f)) { file = f; break; } }
+    sidFiles.set(sid, { file, at: t0 });
+    return file;
+  }
+
+  // 열린 세션과 지정한 세션(opts.tallySids, 예: 그룹 구성원·닫힌 일꾼)의 토큰: 본 기록과 하위 에이전트 기록을 처음부터 센다.
+  // 목록에 있는 세션은 s.tokens에, 목록에 없는 지정 세션은 extra[sid]에 담는다
   function tallySessions(sessions, registry, opts, t0) {
-    const want = new Set([...registry.keys(), ...(Array.isArray(opts.tallySids) ? opts.tallySids : [])]);
+    const asked = Array.isArray(opts.tallySids) ? opts.tallySids : [];
+    const want = new Set([...registry.keys(), ...asked]);
     let budget = Number(opts.tallyBudget) > 0 ? Number(opts.tallyBudget) : TALLY_BUDGET;
     let bytes = 0;
-    for (const s of sessions) {
-      if (!want.has(s.sid) || s.agent === 'codex') continue;
-      let mainFile = null;
-      for (const st of files.values()) if (st.sid === s.sid && !st.sub && st.agent !== 'codex') { mainFile = st.file; break; }
-      if (!mainFile) continue;
+    const one = (sid, mainFile) => {
       let subs = [];
-      try { subs = fs.readdirSync(path.join(path.dirname(mainFile), s.sid, 'subagents')).filter((n) => n.endsWith('.jsonl')).map((n) => path.join(path.dirname(mainFile), s.sid, 'subagents', n)); } catch { subs = []; }
+      try { subs = fs.readdirSync(path.join(path.dirname(mainFile), sid, 'subagents')).filter((n) => n.endsWith('.jsonl')).map((n) => path.join(path.dirname(mainFile), sid, 'subagents', n)); } catch { subs = []; }
       const tok = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, partial: false };
       for (const f of [mainFile, ...subs]) {
         let t = tallies.get(f);
@@ -2429,9 +2443,22 @@ function createModel() {
         if (t.off < t.size) tok.partial = true;
         tok.input += t.i; tok.cacheWrite += t.cw; tok.cacheRead += t.cr; tok.output += t.o;
       }
-      s.tokens = tok;
+      return tok;
+    };
+    const listed = new Set();
+    for (const s of sessions) {
+      listed.add(s.sid);
+      if (!want.has(s.sid) || s.agent === 'codex') continue;
+      const mainFile = mainFileOf(s.sid, t0);
+      if (mainFile) s.tokens = one(s.sid, mainFile);
     }
-    return bytes;
+    const extra = {};
+    for (const sid of new Set(asked)) {
+      if (listed.has(sid) || typeof sid !== 'string' || !SID_RE.test(sid)) continue;
+      const mainFile = mainFileOf(sid, t0);
+      if (mainFile) extra[sid] = one(sid, mainFile);
+    }
+    return { bytes, extra };
   }
 
   // 읽은 상태 → 세션 목록. partial이면(읽는 도중) 아직 안 읽은 세션은 빼고 git 확인도 미룬다

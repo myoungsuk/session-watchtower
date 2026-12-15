@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.1
+
+- **A group's token total now includes its closed workers.** A worker leaves the group when the lead closes it, so 0.58.0 left the tokens of closed workers out of the group total and made a lead with workers look cheaper than it was. Workers that the lead's ledger still lists are now counted even when they are closed and older than the session list, and hovering the group header says how many closed workers are included.
+
 ## 0.58.0
 
 - **Tokens used per session and per group.** Hovering a session row shows the tokens it has used since it started, subagents included, in three parts: new input (cache writes included), input read again from the prompt cache, and output. Each reply is counted once, even though Claude Code writes one reply over several lines. A group's header shows the total of its sessions in the list, and hovering it shows the three parts, so a lead with workers can be compared with a few separate sessions. Open sessions and group members (even closed ones) are counted. A large log is read in parts in the background (32 MB per refresh) and marked *still counting* until done; the counts are kept, so later refreshes read only what was added. Codex sessions are not counted.

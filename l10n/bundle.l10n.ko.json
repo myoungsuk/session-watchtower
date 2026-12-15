@@ -33,6 +33,7 @@
   "Tokens of the {0} session(s) shown in this group, since each started": "이 그룹에 보이는 세션 {0}개가 각자 시작부터 쓴 토큰",
   "{0} new input · {1} read from cache · {2} output": "새로 읽음 {0} · 캐시로 다시 읽음 {1} · 출력 {2}",
   "(still counting)": "(아직 세는 중)",
+  "(including {0} closed worker(s))": "(닫힌 일꾼 {0}개 포함)",
   "{0} tokens": "토큰 {0}",
   "{0} files": "파일 {0}",
   "Changed {0} time(s) in this session ({1})": "이 세션에서 {0}번 바뀜 ({1})",

@@ -35,6 +35,7 @@ let reqId = 0;
 let inflight = false;
 let pending = null;
 let raw = [];
+let extraTokens = {}; // 목록에 없는 세션(닫혀서 그룹에서 빠진 일꾼 등)의 토큰: 세션 ID → 합계
 let loaded = false;
 let stillReading = false;
 let lastError = null;
@@ -108,9 +109,18 @@ function workerOpts(extra) {
     otherListDays: otherListDays(),
     pinned: Object.fromEntries(pinned),
     workspaceDirs: (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath),
-    tallySids: loadGroups().groups.flatMap((g) => Object.keys(g.members)), // 그룹 구성원은 닫혀 있어도 토큰을 센다(열린 세션은 늘 센다)
+    tallySids: tallySids(), // 그룹 구성원과 장부의 일꾼은 닫혀 있어도 토큰을 센다(열린 세션은 늘 센다)
     ...extra,
   };
+}
+
+// 그룹마다 구성원 + 대장 장부에 남은 일꾼(닫히면 그룹에서 빠지지만 그 그룹이 쓴 몫이다)
+function closedWorkersOf(g) {
+  const lead = leadOf(g);
+  return lead ? orch.readLedger(lead, HOME).workers.filter((w) => !w.pending && w.closedAt && !g.members[w.sid]).map((w) => w.sid) : [];
+}
+function tallySids() {
+  return loadGroups().groups.flatMap((g) => [...Object.keys(g.members), ...closedWorkersOf(g)]);
 }
 
 // ---------- 표시용 글자 ----------
@@ -3343,8 +3353,9 @@ function sessionRow(s, tabs, team) {
 
 // 세션이 시작부터 쓴 토큰(하위 에이전트 포함). 새로 읽은 몫에는 캐시에 새로 쓴 몫도 넣는다
 function tokNum(x) { return x >= 1e6 ? +(x / 1e6).toFixed(1) + 'M' : x >= 1000 ? Math.round(x / 1000) + 'k' : String(x); }
-function tokensTip(t, n) {
-  const what = n == null ? L('Tokens since the session started (subagents included)') : L('Tokens of the {0} session(s) shown in this group, since each started', n);
+function tokensTip(t, n, closed) {
+  const what = n == null ? L('Tokens since the session started (subagents included)')
+    : L('Tokens of the {0} session(s) shown in this group, since each started', n) + (closed ? ' ' + L('(including {0} closed worker(s))', closed) : '');
   return what + ': ' + L('{0} new input · {1} read from cache · {2} output', tokNum(t.input + t.cacheWrite), tokNum(t.cacheRead), tokNum(t.output)) + (t.partial ? ' ' + L('(still counting)') : '');
 }
 
@@ -3433,12 +3444,13 @@ function sessionsPayload() {
   const free = (s) => !teamOf.has(s.sid);
   const teams = teamList.map((g) => {
     const items = all.filter((s) => teamOf.get(s.sid) === g);
-    const counted = items.filter((s) => s.tokens);
-    const tok = counted.reduce((a, s) => ({ input: a.input + s.tokens.input, cacheWrite: a.cacheWrite + s.tokens.cacheWrite, cacheRead: a.cacheRead + s.tokens.cacheRead, output: a.output + s.tokens.output, partial: a.partial || s.tokens.partial }), { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, partial: false });
+    const counted = items.filter((s) => s.tokens).map((s) => s.tokens);
+    const closed = closedWorkersOf(g).map((sid) => { const s = all.find((x) => x.sid === sid); return (s && s.tokens) || extraTokens[sid]; }).filter(Boolean);
+    const tok = counted.concat(closed).reduce((a, t) => ({ input: a.input + t.input, cacheWrite: a.cacheWrite + t.cacheWrite, cacheRead: a.cacheRead + t.cacheRead, output: a.output + t.output, partial: a.partial || t.partial }), { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, partial: false });
     const tokAll = tok.input + tok.cacheWrite + tok.cacheRead + tok.output;
     return {
       id: g.id, name: g.name, desc: [groupDescription(items, false), tokAll ? L('{0} tokens', tokNum(tokAll)) : ''].filter(Boolean).join(' · '),
-      tokTip: tokAll ? tokensTip(tok, counted.length) : '', waiting: items.some((s) => s.alive && s.status === 'waiting'),
+      tokTip: tokAll ? tokensTip(tok, counted.length, closed.length) : '', waiting: items.some((s) => s.alive && s.status === 'waiting'),
       orch: !!g.orch, hasLead: !!leadOf(g), workers: g.orch && leadOf(g) ? orch.openWorkers(orch.readLedger(leadOf(g), HOME)).length : 0,
       total: Object.keys(g.members).length, rows: items.map((s) => sessionRow(s, tabs, g)).sort((a, b) => Number(b.lead) - Number(a.lead)), // 대장을 맨 위에
     };
@@ -5093,6 +5105,7 @@ function onWorkerMessage(m) {
     lastError = null;
     loaded = true;
     raw = m.sessions || [];
+    extraTokens = m.tokens || {};
     try { inheritCleared(raw); } catch (e) { console.error('[clear inherit]', e); } // 실패해도 목록은 그린다
     applyInheritedNames(raw);
     statusSessions = raw.filter((s) => s.alive);

@@ -731,6 +731,27 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
   }
 });
 
+test('토큰 합계: 그룹 머리 합계에 닫혀서 그룹에서 빠진 일꾼(장부에 남음)도 넣고, 몇 개인지 알린다', async () => {
+  // 닫힌 일꾼 하나에만 아주 큰 출력을 적어, 그 몫이 그룹 합계에 들어오는지 본다(다른 시험이 남긴 기록의 작은 몫은 섞여도 된다)
+  const said = (sid, id) => JSON.stringify({ type: 'assistant', sessionId: sid, cwd: project, timestamp: new Date().toISOString(), message: { id, role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 9000000 } } }) + '\n';
+  fs.appendFileSync(path.join(projDir, worker1 + '.jsonl'), said(worker1, 'msg_w1_big'));
+  const g = groups().find((x) => x.id === 'gtest');
+  assert.ok(!g.members[worker1], '닫힌 일꾼은 그룹에 없다');
+  const closedN = orch.readLedger(LEADER, home).workers.filter((w) => !w.pending && w.closedAt && !g.members[w.sid]).length;
+  assert.ok(closedN >= 1 && orch.readLedger(LEADER, home).workers.find((w) => w.sid === worker1).closedAt > 0, '앞 시험에서 닫힌 일꾼');
+  const web = stub.openWebview('claudeSessionChanges.sessions');
+  web.send({ type: 'ready' });
+  const team = () => ((web.lastPayload() && web.lastPayload().teams) || []).find((t) => t.id === 'gtest');
+  const end = Date.now() + 15000;
+  while (!(team() && /출력 9(\.\d)?M/.test(team().tokTip || '')) && Date.now() < end) {
+    await stub.commands.get('claudeSessionChanges.refresh')();
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.match(team().tokTip, /출력 9(\.\d)?M/, '닫힌 일꾼의 출력 900만이 합계에 들어온다');
+  assert.match(team().tokTip, new RegExp('\\(닫힌 일꾼 ' + closedN + '개 포함\\)'));
+  assert.match(team().desc, /토큰 9(\.\d)?M/);
+});
+
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {
   let r = await run(['help'], '');
   assert.strictEqual(r.code, 0);
