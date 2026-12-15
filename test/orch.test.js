@@ -511,7 +511,7 @@ test('사용자가 보던 일꾼 탭이 닫히면, 뒤로 열어 둔 새 일꾼 
   stub.state.onCommand = (id, sid) => {
     onCommand(id, sid);
     if (id === 'claude-vscode.editor.open') { stub.vscode.window.tabGroups.all[0].tabs.push({ label: '새 일꾼', isActive: false, input: { viewType: P } }); show('새 일꾼'); }
-    if (id === BACK) show(mru[1]);
+    if (id === BACK || id === 'workbench.action.openPreviousRecentlyUsedEditorInGroup') show(mru[1]);
   };
   // 앞에 있던 탭을 닫으면 VS Code는 가장 최근에 앞에 있던 탭을 연다
   const close = stub.vscode.window.tabGroups.close;
@@ -559,6 +559,53 @@ test('일꾼 탭이 사용자가 보던 칸과 다른 칸(편집기 묶음)에 �
     assert.strictEqual(G()[1].tabs.find((t) => t.isActive).label, '시안 화면');
   } finally { stub.state.onCommand = onCommand; stub.setTabs([]); }
   assert.strictEqual((await run(['close', '칸 일꾼', '--no-handoff'], LEADER)).code, 0);
+});
+
+test('다른 칸을 보는 동안 Claude 칸에 보이던 일꾼 탭이 닫히면, 그 칸은 아직 안 본 새 일꾼이 아니라 그 앞에 보이던 탭을 보인다', async () => {
+  const P = 'mainThreadWebview-claudeVSCodePanel';
+  const IN_GROUP = 'workbench.action.openPreviousRecentlyUsedEditorInGroup';
+  // 왼쪽 칸(1)은 Claude 칸, 오른쪽 칸(2)은 사용자가 보는 화면. 칸마다 최근에 앞에 있던 차례(mru)를 둔다
+  stub.setTabs([[{ label: '시험대장', viewType: P, active: true }], [{ label: '시안 화면', active: true }]]);
+  const G = () => stub.vscode.window.tabGroups.all;
+  const mru = [['시험대장'], ['시안 화면']];
+  const focusGroup = (gi) => G().forEach((g, i) => { g.isActive = i === gi; });
+  const front = (gi) => { for (const t of G()[gi].tabs) t.isActive = t.label === mru[gi][0]; };
+  const show = (gi, label) => { mru[gi] = [label, ...mru[gi].filter((x) => x !== label)]; front(gi); focusGroup(gi); };
+  const activeIdx = () => G().findIndex((g) => g.isActive);
+  focusGroup(1);
+  let opening = '';
+  const onCommand = stub.state.onCommand;
+  stub.state.onCommand = (id, sid) => {
+    onCommand(id, sid);
+    if (id === 'claude-vscode.editor.open' && opening) { G()[0].tabs.push({ label: opening, isActive: false, input: { viewType: P } }); show(0, opening); }
+    if (id === IN_GROUP) { const gi = activeIdx(); if (mru[gi][1]) show(gi, mru[gi][1]); }
+    if (id === BACK) assert.fail('칸이 나뉜 창에서 전체 되돌리기를 쓰지 않는다');
+    if (id === 'workbench.action.focusFirstEditorGroup') focusGroup(0);
+    if (id === 'workbench.action.focusSecondEditorGroup') focusGroup(1);
+  };
+  // 탭을 닫으면 그 칸은 그 칸에서 가장 최근에 앞에 있던 탭을 보인다. 앞 칸은 바뀌지 않는다
+  const close = stub.vscode.window.tabGroups.close;
+  stub.vscode.window.tabGroups.close = async (t) => {
+    G().forEach((g, gi) => { if (g.tabs.includes(t)) { g.tabs = g.tabs.filter((x) => x !== t); mru[gi] = mru[gi].filter((x) => x !== t.label); if (t.isActive) front(gi); } });
+    return true;
+  };
+  try {
+    opening = '보던 일꾼2';
+    let r = await run(['open', '--model', 'haiku', '--title', opening], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    // 사용자는 왼쪽 칸에서 그 일꾼 탭을 눌러 본 뒤 오른쪽 칸으로 돌아갔다
+    show(0, '보던 일꾼2');
+    focusGroup(1);
+    opening = '새 일꾼2';
+    r = await run(['open', '--model', 'haiku', '--title', opening], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(mru[0][0], '보던 일꾼2', '새 일꾼2를 연 뒤 왼쪽 칸은 보던 일꾼2를 보인다');
+    r = await run(['close', '보던 일꾼2', '--no-handoff'], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(mru[0][0], '시험대장', '왼쪽 칸은 아직 안 본 새 일꾼2가 아니라 그 앞에 보이던 대장 탭을 보인다');
+    assert.strictEqual(activeIdx(), 1, '포커스는 사용자가 보던 오른쪽 칸에 있다');
+  } finally { stub.state.onCommand = onCommand; stub.vscode.window.tabGroups.close = close; stub.setTabs([]); }
+  assert.strictEqual((await run(['close', '새 일꾼2', '--no-handoff'], LEADER)).code, 0);
 });
 
 test('보고 없이 멈춘 일: 오래 쉬거나 꺼진 일꾼의 하는 중인 일을 찾는다. 막 맡긴 일·바쁜 일꾼·권한 질문·닫힌 일꾼은 아니다', () => {

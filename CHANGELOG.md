@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.10
+
+- **Closing a worker in another editor group no longer leaves that group showing a worker you have not seen.** When the lead closed the worker tab shown in the Claude group while you were looking at a different group, VS Code put the next worker tab in front there, one that had opened in the background. Watchtower now switches that group back to the tab it showed before, then returns focus to the group you were in.
+
 ## 0.58.9
 
 - **Opening a worker in another editor group no longer leaves that group showing the worker.** When Claude tabs sit in their own (locked) editor group and you were looking at a different group, Watchtower used to move focus back to your group but left the Claude group showing the new worker instead of the tab it showed before. It now switches the Claude group back to its previous tab, then returns focus to the group you were in.

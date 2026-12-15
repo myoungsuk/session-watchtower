@@ -4478,7 +4478,8 @@ async function closeWorkerTabs(w) {
   const s = sessionBySid(w.sid);
   const titles = [...new Set([s && s.title, w.title].filter(Boolean))];
   let tabs = 0;
-  const front = activeTab();
+  const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
+  const shownBefore = new Map(groups().map((g) => [g.viewColumn, frontOfGroup(g)]));
   closingWorkerTabs++;
   try {
     for (let pass = 0; pass < 2; pass++) {
@@ -4487,10 +4488,19 @@ async function closeWorkerTabs(w) {
       if (pass) await new Promise((r) => setTimeout(r, 300)); // 닫힌 탭이 목록에서 빠지기를 잠깐 기다린다
       for (const t of pass ? claudeTabsOf(titles) : left) { try { if (await vscode.window.tabGroups.close(t)) tabs++; } catch { /* 이미 닫힌 탭 */ } }
     }
-    // 사용자가 보던 일꾼 탭을 닫았더니 VS Code가 아직 안 본 새 일꾼 탭을 앞에 놓았으면 그 앞에 보던 탭으로 한 번 더 간다
-    const now = activeTab();
-    if (front && now && now !== front && unseenWorkerTabs.has(now)) {
-      try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 가면 그대로 둔다 */ }
+    // 보이던 일꾼 탭을 닫았더니 VS Code가 그 칸에 아직 안 본 새 일꾼 탭을 앞에 놓았으면, 그 칸 안에서 그 앞에 보이던 탭으로 한 번 더 간다.
+    // 사용자가 다른 칸을 보고 있었으면 그 칸으로 잠깐 옮겨 바꾼 뒤 보던 칸으로 포커스를 돌린다(칸 번호 명령은 그 칸이 있을 때만 부른다)
+    const focusVc = (vc) => FOCUS_GROUP[vc - 1] && groups().some((x) => x.viewColumn === vc) ? vscode.commands.executeCommand(FOCUS_GROUP[vc - 1]).then(() => true, () => false) : Promise.resolve(false);
+    const home = (vscode.window.tabGroups && vscode.window.tabGroups.activeTabGroup) || groups().find((x) => x.isActive);
+    const homeVc = home && home.viewColumn;
+    // 탭을 닫아 칸이 하나 없어졌으면 칸 번호가 당겨져 칸마다 앞서 보이던 탭을 맞출 수 없다. 그때는 건드리지 않는다
+    for (const g of groups().length === shownBefore.size ? groups() : []) {
+      const now = frontOfGroup(g);
+      const was = shownBefore.get(g.viewColumn);
+      if (!was || !now || now === was || !unseenWorkerTabs.has(now)) continue;
+      if (g.viewColumn !== homeVc && !(await focusVc(g.viewColumn))) continue;
+      try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditorInGroup'); } catch { /* 못 가면 그대로 둔다 */ }
+      if (g.viewColumn !== homeVc) await focusVc(homeVc);
     }
   } finally { closingWorkerTabs--; }
   return { tabs, tabsLeft: claudeTabsOf(titles).length };
