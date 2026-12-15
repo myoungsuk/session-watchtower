@@ -4227,12 +4227,26 @@ function runClaudeOnce(bin, args, cwd, input) {
 // claude -p로 모델을 정한 새 세션을 만들고 패널에서 열 수 있게 표시를 바꾼다. { sid } 또는 { error: 사람이 읽을 이유 }
 // worktree: 이름을 주면 claude -w로 새 git worktree(<저장소>/.claude/worktrees/<이름>, 브랜치 worktree-<이름>)에서 세션을 시작한다.
 // 패널이 이 세션을 이어 열면 Claude Code가 그 worktree에서 띄운다(CLI --resume으로 확인, 2.1.347)
+// Claude Code는 worktree를 기본(worktree.baseRef "fresh")으로 원격 기본 브랜치(origin/HEAD)에서 만든다. 그 브랜치가 오래 멈춘 저장소에서는
+// 일꾼이 옛 판에서 시작한다. Watchtower 일꾼은 대장 폴더의 지금 커밋에서 시작하게 이 호출에만 "head"를 준다(사용자 설정은 건드리지 않는다).
+// 설정은 파일로 넘긴다: Windows에서 셸로 부를 때 JSON 글자가 깨지지 않게(2.1.347에서 --settings 파일로 동작 확인)
+function worktreeFromHeadArgs(shell) {
+  if (!ctx || !ctx.globalStorageUri) return [];
+  const file = path.join(ctx.globalStorageUri.fsPath, 'worktree-from-head.json');
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ worktree: { baseRef: 'head' } }));
+  } catch { return []; }
+  // 셸로 부를 때는 인자를 이어 붙이기만 하므로 빈칸이 있는 경로(사용자 이름 등)는 따옴표로 감싼다
+  return ['--settings', shell && /\s/.test(file) ? `"${file}"` : file];
+}
+
 async function createModelSession(model, title, folder, worktree) {
   const sid = crypto.randomUUID();
   const bin = claudeBin();
   const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
   // 첫 답은 도구·MCP 서버 없이 받는다(빠르고 싸다). 이어 연 패널은 평소대로 도구와 MCP를 쓴다
-  const args = ['-p', '--model', model, '--session-id', sid, ...(worktree ? ['-w', worktree] : []), ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
+  const args = ['-p', '--model', model, '--session-id', sid, ...(worktree ? ['-w', worktree, ...worktreeFromHeadArgs(shell)] : []), ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
   const r = await runClaudeOnce(bin, args, folder, NEW_MODEL_PROMPT);
   const file = findSessionLog(sid);
   if (r.err || !file) {

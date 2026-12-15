@@ -919,6 +919,10 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
     const args = fs.readFileSync(argsFile, 'utf8');
     const m = args.match(/ -w (orch-[0-9a-f]{8}) /);
     assert.ok(m, 'claude -w <이름>: ' + args);
+    // Claude Code는 worktree를 기본으로 원격 기본 브랜치(origin/HEAD)에서 만든다. 일꾼은 대장 폴더의 지금 커밋(HEAD)에서 시작한다
+    const st = args.match(/ --settings (\S+)/);
+    assert.ok(st, 'claude --settings <파일>: ' + args);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(st[1], 'utf8')), { worktree: { baseRef: 'head' } });
     const wtPath = path.join(project, '.claude', 'worktrees', m[1]);
     assert.ok(r.out.includes(`Worktree: ${wtPath} (branch worktree-${m[1]})`), r.out);
     // 가짜 탭은 원래 폴더에서 뜬다: 일꾼에게 EnterWorktree를 시키라고 알린다
@@ -933,6 +937,7 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
     const o = await run(['open', '--model', 'sonnet', '--title', '같은폴더 일꾼'], LEADER);
     stub.setTabs([]);
     assert.strictEqual(o.code, 0, o.err);
+    assert.doesNotMatch(fs.readFileSync(argsFile, 'utf8'), /--settings/, 'worktree 없는 일꾼에는 설정을 넘기지 않는다');
     assert.strictEqual(backs(), n, '사용자가 이미 다른 탭에 있으면 그대로 둔다');
     assert.doesNotMatch(o.out, /also works? in this folder/, 'worktree 일꾼은 함께 쓰는 일꾼이 아니다');
     // 파일을 보고 있었으면 그 파일로 돌아간다. 탭 이름이 일꾼 제목이 아니어도(worktree 일꾼은 Claude Code 목록에 없어 다른 이름이 붙는다)

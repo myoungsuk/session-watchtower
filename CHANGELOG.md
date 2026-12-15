@@ -2,6 +2,7 @@
 
 ## 0.58.10
 
+- **Worktree workers start from the leader's current commit.** Claude Code makes a worktree from the remote default branch by default (`worktree.baseRef` "fresh"), so in a repository whose default branch is old, a worktree worker started on an old version and had to move itself, and the change list then showed hundreds of files. Watchtower now passes `worktree.baseRef: "head"` to the `claude -w` call it makes (only that call; your settings are not changed).
 - **Closing a worker in another editor group no longer leaves that group showing a worker you have not seen.** When the lead closed the worker tab shown in the Claude group while you were looking at a different group, VS Code put the next worker tab in front there, one that had opened in the background. Watchtower now switches that group back to the tab it showed before, then returns focus to the group you were in.
 
 ## 0.58.9
