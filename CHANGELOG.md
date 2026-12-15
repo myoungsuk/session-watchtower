@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.52.5
+
+- **No more "(not assigned)" tasks.** When a worker reported a task the lead had not assigned, the board showed it as "(not assigned)". `wt-orch report` now takes `--title "<task>"` and, without it, uses the worker's tab name.
+- **Results written for the user.** The board shows each worker's result line to the user, but workers filled it with commit ids, test names and code names. `wt-orch help` now asks for a sentence a non-developer understands: what changed for the people who use the work and where it stands; ids and test names go in the handoff file.
+
 ## 0.52.4
 
 - **Leader guide: workers keep the books.** A check of one real run showed the lead spent about a third of its tool calls on bookkeeping (task-list commands, board edits, re-reading the list), and each of those calls re-reads the lead's whole conversation. `wt-orch help` now tells the lead to name the task-list commands or files under a new "Ledger:" line in the first message, so the worker updates them as the last step of its task; the lead takes the worker's report message (what changed, why, how it was checked, what is left) as the result and passes it on to the user and writes there only the user's answers and decisions. `wt-orch report` reminds the worker to update the Ledger before telling the lead.

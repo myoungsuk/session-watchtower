@@ -130,6 +130,14 @@ test('assign·report·list: 일꾼이 끝 보고(done·failed·blocked)를 장�
   assert.match(r.out, /1\. \[done\] README에서 설정 목록 뽑기 — 조사 일꾼 — 설정 12개 정리함/);
   r = await run(['report', 'done', 'x'], LEADER);
   assert.strictEqual(r.code, 1, '일꾼이 아닌 세션은 보고할 장부가 없다');
+  // 대장이 assign을 안 한 일: --title이 있으면 그것을, 없으면 일꾼 탭 이름을 제목으로 쓴다("(not assigned)"를 쓰지 않는다)
+  r = await run(['report', 'done', '안내 글을 고침', '--title', '안내 글 고치기'], worker1);
+  assert.strictEqual(r.code, 0, r.err);
+  r = await run(['report', 'done', '목록을 다시 셈'], worker1);
+  assert.strictEqual(r.code, 0, r.err);
+  const ts = orch.readLedger(LEADER, home).tasks;
+  assert.strictEqual(ts[1].title, '안내 글 고치기');
+  assert.strictEqual(ts[2].title, '조사 일꾼');
 });
 
 test('일꾼은 일꾼을 열지 못하고, 같은 이름·잘못된 모델은 막는다', async () => {

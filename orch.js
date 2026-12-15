@@ -303,8 +303,12 @@ Leader commands (run in the leader session):
       Close the worker's tab and take it out of the group (the task list keeps it). Refused while it is busy (unless --force) and while it has no handoff file
       (unless you give one or say --no-handoff). Its git worktree and branch are kept.
 Worker command (run in a worker session):
-  wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>] [--handoff <file>]
+  wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>] [--title "<task, short>"] [--handoff <file>]
       Write the result of your task in the leader's task list, then tell the leader with SendMessage.
+      The user reads this line on the board: write it so someone who is not a developer understands it.
+      Say what changed for the people who use the work and where it stands (pushed, on the test server,
+      waiting for the user's decision...). Leave commit ids, test names and code names for the handoff file.
+      If the leader did not assign the task, add --title with what the task was (else the board shows your tab name).
 
 Before the first worker:
   - A new worker knows nothing but CLAUDE.md and your message. Check that the project has a short guide
@@ -352,7 +356,7 @@ First message to a new worker (short: point to files, do not paste them):
    Ledger: <commands or files you update when you finish, e.g. the project's task-list command with the item number; or: none>
    Do not: deploy or promote, touch production data, edit files another worker owns (<which>). Ask me instead.
    When you finish: update the Ledger, write a short handoff file (what you did and where, what is left, what you decided and why)
-   outside your worktree if you use one, run  wt-orch report done|failed|blocked \\"<result>\\" --handoff <file>
+   outside your worktree if you use one, run  wt-orch report done|failed|blocked \\"<result in plain words>\\" --handoff <file>
    and then SendMessage the result to <leader name>: what you changed and where, why, how you checked it,
    and what is left (a few lines; the leader reports it to the user from this message). If you change files, use EnterWorktree first."`;
 
@@ -431,7 +435,7 @@ async function main(argv, env, home, io) {
         // 대장이 assign을 안 했어도 보고는 남긴다
         const n = d.tasks.reduce((m, t) => Math.max(m, Number(t.n) || 0), 0) + 1;
         const w = d.workers.find((x) => x.sid === me);
-        hit = { n, title: '(not assigned)', worker: me, who: w ? w.name : me.slice(0, 8), status, since: Date.now(), checked: Date.now(), result, ...(handoff ? { handoff } : {}) };
+        hit = { n, title: oneLine(opt.title, 120) || (w ? w.name : '') || '(not assigned)', worker: me, who: w ? w.name : me.slice(0, 8), status, since: Date.now(), checked: Date.now(), result, ...(handoff ? { handoff } : {}) };
         d.tasks.push(hit);
       } else {
         hit.status = status;
