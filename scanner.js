@@ -12,7 +12,7 @@ const HOME = os.homedir();
 const PROJECTS = path.join(HOME, '.claude', 'projects');
 const REGISTRY = path.join(HOME, '.claude', 'sessions');
 const CODEX_SESSIONS = path.join(HOME, '.codex', 'sessions');
-const CACHE_VERSION = 8; // 7: Codex 마지막 활동 시각을 기록 시각으로(설정 기록은 뺌). 8: 셸 변경에 명령 시작 시각(from)을 적어 그 사이 git이 바꾼 파일을 거른다
+const CACHE_VERSION = 9; // 7: Codex 마지막 활동 시각을 기록 시각으로(설정 기록은 뺌). 8: 셸 변경에 명령 시작 시각(from)을 적어 그 사이 git이 바꾼 파일을 거른다. 9: 명령에 파일 이름이 있는지(named)를 적어 그 사이 다른 세션이 고친 파일을 거른다
 const CACHE_VERSION_OLD_NOTE = 6; // 4: 마지막 대화 시각(lastMsgTs)·목록용 요약 읽기 추가 — 옛 저장 파일은 버리고 한 번 새로 읽음
 const CACHE_SAVE_MS = 20000;
 const CODEX_ACTIVE_MS = 90000;
@@ -1394,8 +1394,8 @@ function handleLine(st, line, absOffset, headOnly) {
             kind: 'bash', path: p, ts, add: cnt.add, del: cnt.del,
             created: !!(fx && fx.created), idx: i, offset: absOffset, length: len,
             cmd: bash.cmd, cwd: bash.cwd,
-            // 명령이 돈 시간대: 그 사이 다른 세션이 git으로 바꾼 파일을 build에서 거른다(이 명령이 git을 돌렸으면 거르지 않음)
-            ...(bash.full && !HEAD_MOVE_CMD_RE.test(bash.full) && bash.ts < ts ? { from: bash.ts } : {}),
+            // 명령이 돈 시간대: 그 사이 다른 세션이 git이나 편집 도구로 바꾼 파일을 build에서 거른다(이 명령이 git을 돌렸으면 거르지 않음)
+            ...(bash.full && !HEAD_MOVE_CMD_RE.test(bash.full) && bash.ts < ts ? { from: bash.ts, named: bash.full.includes(path.basename(p)) } : {}),
           });
         }
       } else {
@@ -2352,16 +2352,25 @@ function createModel() {
 
     // 다른 기록으로 이미 설명되는 변경(편집 도구·기록된 셸 변경·Codex 패치): 경로 → 시각들. 추정에 다시 넣지 않는다
     const exact = new Map();
+    // 세션이 직접 고친 기록(편집 도구·Codex 패치·파일 이름을 댄 셸 명령): 경로 → [시각, 세션]
+    const owned = new Map();
+    const ownerOf = new Map();
+    for (const [sid, sts] of bySid) for (const st of sts) ownerOf.set(st, sid);
     if (!partial) {
       for (const st of files.values()) {
         for (const c of st.changes) {
           if (!c.path || (c.kind !== 'edit' && c.kind !== 'bash' && c.kind !== 'cxedit')) continue;
           if (!exact.has(c.path)) exact.set(c.path, []);
           exact.get(c.path).push(c.ts);
+          if (c.kind === 'bash' && !c.named) continue;
+          if (!owned.has(c.path)) owned.set(c.path, []);
+          owned.get(c.path).push({ ts: c.ts, sid: ownerOf.get(st) });
         }
       }
     }
     const explained = (p, at) => (exact.get(p) || []).some((ts) => Math.abs(ts - at) <= 3000);
+    // 셸 명령이 도는 동안 다른 세션이 직접 고친 파일(명령이 그 파일 이름을 대지 않았을 때만)
+    const peerEdited = (c, sid) => !c.named && (owned.get(c.path) || []).some((o) => o.sid && o.sid !== sid && o.ts >= c.from - 1000 && o.ts <= c.ts + 1000);
     const pins = opts.pinned && typeof opts.pinned === 'object' ? opts.pinned : {};
 
     const sessions = [];
@@ -2422,6 +2431,7 @@ function createModel() {
           if (c.ts < sSince) continue;
           // 명령이 도는 동안 다른 세션이 git으로 바꾼 파일(한 번만 확인하고 결과를 기록에 남긴다)
           if (!partial && c.kind === 'bash' && c.from && c.byGit === undefined) { c.byGit = headMovedFile(c.path, c.from, c.ts); dirty = true; }
+          if (!partial && c.kind === 'bash' && c.from && peerEdited(c, sid)) continue;
           if (!c.byGit) changes.push(c);
         }
       }

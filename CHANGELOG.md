@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.57.3
+
+- **Files that another session edited while a command ran are no longer shown as that command's changes.** The same thing as in 0.57.2 happened with edits that were not committed yet: when another session changed a file with its edit tool (or a Codex patch) during a long command, Claude Code recorded that file under the waiting command too. Now such a file is left out of the command's changes, unless the command names the file itself, in which case it stays because the command may really have changed it. Saved scan results are read again once after the update.
+
 ## 0.57.2
 
 - **Files that git changed while a command ran are no longer shown as that session's changes.** Claude Code records every file that changes while a Bash command runs as a change of that command, whoever changed it. So when another session pulled or merged into the same folder during a long command (for example one that waits for a few minutes), the files of those commits showed up under the waiting session. Now a file is left out when the folder's HEAD moved during the command and that move changed the file, unless the command itself ran git (pull, merge, checkout, commit and the like). Saved scan results are read again once after the update.

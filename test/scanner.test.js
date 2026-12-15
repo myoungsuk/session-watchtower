@@ -409,6 +409,38 @@ test('셸 명령이 도는 동안 다른 세션이 git으로 당겨 온(HEAD가 
   assert.ok(kinds(find(r, GITSID), a).includes('bash'), 'git 명령을 돈 세션이면 그 세션의 변경(merge가 가져온 커밋 줄도 따로 붙는다)');
 });
 
+test('셸 명령이 도는 동안 다른 세션이 Edit 도구로 고친 파일은 그 명령의 변경으로 세지 않는다', () => {
+  // 실제로 본 일(12-15)의 짝: 긴 명령이 도는 사이 다른 세션이 Edit로 고친(커밋 전) 파일도 bashEditDiff에 함께 적힌다
+  const dir = path.join(home, 'work', 'peeredit');
+  fs.mkdirSync(dir, { recursive: true });
+  const a = path.join(dir, 'peer.txt'); // 다른 세션이 Edit로 고친 파일
+  const b = path.join(dir, 'own.txt'); // 이 명령이 고친 파일(명령에 이름이 있다)
+  const c = path.join(dir, 'both.txt'); // 다른 세션도 고쳤지만 이 명령도 이름을 대고 고친 파일
+  for (const f of [a, b, c]) fs.writeFileSync(f, 'v1\n');
+  const T = Date.now();
+  const SID = '5ead0000-2222-4222-8222-000000000001';
+  const PEER = '5ead0000-2222-4222-8222-000000000002';
+  const diff = (f) => ({ filePath: f, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [' v1', '+x'] }] });
+  fx.claudeSession(home, dir, SID, [
+    rec.user(dir, T - 200000, 'Wait for the marketplace'),
+    rec.toolUse(dir, T - 190000, 'toolu_wait', 'Bash', { command: `for i in 1 2 3; do npx vsce show x; sleep 60; done; echo x >> ${b}; echo x >> ${c}`, description: 'Wait' }),
+    rec.toolResult(T + 2000, 'toolu_wait', rec.bashResult({ bashEditDiff: { files: [diff(a), diff(b), diff(c)], moreFiles: 0, changedFiles: [a, b, c] } })),
+  ]);
+  fx.claudeSession(home, dir, PEER, [
+    rec.user(dir, T - 200000, 'Fix the files'),
+    rec.toolUse(dir, T - 60400, 'tu_pa', 'Edit', { file_path: a, old_string: 'v1', new_string: 'v2' }),
+    rec.toolResult(T - 60000, 'tu_pa', rec.editResult(a, 'v1\n', 'v1', 'v2')),
+    rec.toolUse(dir, T - 30400, 'tu_pc', 'Edit', { file_path: c, old_string: 'v1', new_string: 'v2' }),
+    rec.toolResult(T - 30000, 'tu_pc', rec.editResult(c, 'v1\n', 'v1', 'v2')),
+  ]);
+  const r = S.createModel().scan(base());
+  const mine = find(r, SID);
+  assert.deepStrictEqual(kinds(mine, a), [], '그 사이 다른 세션이 Edit로 고친 파일은 빼야 함');
+  assert.deepStrictEqual(kinds(mine, b), ['bash'], '명령이 바꾼 파일은 그대로');
+  assert.deepStrictEqual(kinds(mine, c), ['bash'], '명령이 이름을 댄 파일은 다른 세션이 고쳤어도 그대로');
+  assert.deepStrictEqual(kinds(find(r, PEER), a), ['edit'], '고친 세션에는 그대로');
+});
+
 test('Codex: 작업 폴더 밖 저장소의 파일을 파이썬으로 고친 명령도 찾고, 턴을 마친 대화는 90초를 기다리지 않고 바로 쉼', (t) => {
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('git 없음'); return; }
   // 실제로 본 모양(11-13): VS Code Codex 패널이 exec 안의 tools.exec_command로 파이썬을 돌려 다른 저장소의 파일을 고쳤다. workdir은 이 폴더
