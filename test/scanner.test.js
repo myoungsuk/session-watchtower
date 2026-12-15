@@ -366,6 +366,49 @@ test('Codex 요즘 형식: exec 안의 tools.apply_patch·exec_command, 실패�
   assert.strictEqual(S.codexPatchText({ type: 'custom_tool_call', name: 'exec', input: 'const patch = "*** Begin Patch\\n*** Add File: a.txt\\n+\\u00e9\\n*** End Patch"; tools.apply_patch(patch)' }), '*** Begin Patch\n*** Add File: a.txt\n+é\n*** End Patch');
 });
 
+test('셸 명령이 도는 동안 다른 세션이 git으로 당겨 온(HEAD가 움직인) 파일은 그 명령의 변경으로 세지 않는다', (t) => {
+  try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('git 없음'); return; }
+  // 실제로 본 일(12-15): 마켓 공개를 3분 동안 기다리는 명령이 도는 사이 다른 세션이 main을 fast-forward했고,
+  // Claude Code가 그때 바뀐 파일을 그 명령의 bashEditDiff로 적어 Watchtower가 이 세션의 변경으로 보였다
+  const repo = path.join(home, 'work', 'headmove');
+  fs.mkdirSync(repo, { recursive: true });
+  const a = path.join(repo, 'a.txt');
+  const b = path.join(repo, 'b.txt');
+  fs.writeFileSync(a, 'one\n');
+  fs.writeFileSync(b, 'one\n');
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { stdio: 'ignore' });
+  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'seed');
+  git('checkout', '-q', '-b', 'other');
+  fs.writeFileSync(a, 'one\nfrom other session\n');
+  git('commit', '-q', '-am', 'other session');
+  git('checkout', '-q', 'main');
+  const T = Date.now();
+  git('merge', '-q', '--ff-only', 'other'); // 다른 세션이 당겨 옴: a.txt가 바뀐다
+  fs.writeFileSync(b, 'one\nmine\n'); // 이 명령이 실제로 바꾼 파일
+  const SID = '5ead0000-1111-4111-8111-000000000001';
+  const GITSID = '5ead0000-1111-4111-8111-000000000002';
+  const two = { files: [
+    { filePath: a, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [' one', '+from other session'] }] },
+    { filePath: b, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [' one', '+mine'] }] },
+  ], moreFiles: 0, changedFiles: [a, b] };
+  fx.claudeSession(home, repo, SID, [
+    rec.user(repo, T - 200000, 'Wait for the marketplace'),
+    rec.toolUse(repo, T - 190000, 'toolu_wait', 'Bash', { command: `for i in 1 2 3; do npx vsce show x; sleep 60; done; echo mine >> ${b}`, description: 'Wait' }),
+    rec.toolResult(T + 2000, 'toolu_wait', rec.bashResult({ bashEditDiff: two })),
+  ]);
+  // 그 세션 자신이 git으로 당겨 온 경우는 그 세션의 변경이다
+  fx.claudeSession(home, repo, GITSID, [
+    rec.user(repo, T - 200000, 'Pull main'),
+    rec.toolUse(repo, T - 5000, 'toolu_pull', 'Bash', { command: `git -C ${repo} merge --ff-only other`, description: 'Pull' }),
+    rec.toolResult(T + 2000, 'toolu_pull', rec.bashResult({ bashEditDiff: rec.bashDiff(a, [' one', '+from other session']) })),
+  ]);
+  const r = S.createModel().scan(base());
+  const mine = find(r, SID);
+  assert.deepStrictEqual(kinds(mine, b), ['bash'], '명령이 바꾼 파일은 그대로');
+  assert.deepStrictEqual(kinds(mine, a), [], '그 사이 git이 바꾼 파일은 빼야 함');
+  assert.ok(kinds(find(r, GITSID), a).includes('bash'), 'git 명령을 돈 세션이면 그 세션의 변경(merge가 가져온 커밋 줄도 따로 붙는다)');
+});
+
 test('Codex: 작업 폴더 밖 저장소의 파일을 파이썬으로 고친 명령도 찾고, 턴을 마친 대화는 90초를 기다리지 않고 바로 쉼', (t) => {
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('git 없음'); return; }
   // 실제로 본 모양(11-13): VS Code Codex 패널이 exec 안의 tools.exec_command로 파이썬을 돌려 다른 저장소의 파일을 고쳤다. workdir은 이 폴더

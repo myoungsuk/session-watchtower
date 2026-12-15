@@ -12,7 +12,7 @@ const HOME = os.homedir();
 const PROJECTS = path.join(HOME, '.claude', 'projects');
 const REGISTRY = path.join(HOME, '.claude', 'sessions');
 const CODEX_SESSIONS = path.join(HOME, '.codex', 'sessions');
-const CACHE_VERSION = 7; // 7: Codex 마지막 활동 시각을 기록 시각으로(설정 기록은 뺌)
+const CACHE_VERSION = 8; // 7: Codex 마지막 활동 시각을 기록 시각으로(설정 기록은 뺌). 8: 셸 변경에 명령 시작 시각(from)을 적어 그 사이 git이 바꾼 파일을 거른다
 const CACHE_VERSION_OLD_NOTE = 6; // 4: 마지막 대화 시각(lastMsgTs)·목록용 요약 읽기 추가 — 옛 저장 파일은 버리고 한 번 새로 읽음
 const CACHE_SAVE_MS = 20000;
 const CODEX_ACTIVE_MS = 90000;
@@ -203,6 +203,8 @@ const K_USER = B('"type":"user"');
 const K_STDOUT = B('"stdout"');
 const K_TS = B('"timestamp":"');
 const COMMIT_CMD_RE = /\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+(?:commit|merge|cherry-pick|revert|am|rebase)\b/;
+// 작업 폴더의 파일을 바꿀 수 있는 git 명령(이 명령이 돌린 것이면 그 사이 HEAD가 움직여도 이 세션의 변경이다)
+const HEAD_MOVE_CMD_RE = /\bgit\b[^|;&\n]*?\s(?:pull|merge|checkout|switch|reset|rebase|cherry-pick|revert|am|stash|restore|commit)\b/;
 const COMMIT_RE = /^\[([^\]\n]{1,120}?) ([0-9a-f]{7,40})\] (.*)$/m;
 const SCRATCH_RE = /^\/tmp\/claude-[^/]+\//;
 const TMP_CLAUDE = path.join(os.tmpdir(), 'claude-');
@@ -1392,6 +1394,8 @@ function handleLine(st, line, absOffset, headOnly) {
             kind: 'bash', path: p, ts, add: cnt.add, del: cnt.del,
             created: !!(fx && fx.created), idx: i, offset: absOffset, length: len,
             cmd: bash.cmd, cwd: bash.cwd,
+            // 명령이 돈 시간대: 그 사이 다른 세션이 git으로 바꾼 파일을 build에서 거른다(이 명령이 git을 돌렸으면 거르지 않음)
+            ...(bash.full && !HEAD_MOVE_CMD_RE.test(bash.full) && bash.ts < ts ? { from: bash.ts } : {}),
           });
         }
       } else {
@@ -1606,6 +1610,53 @@ function gitInfo(dir) {
 function gitTop(dir) {
   const info = gitInfo(dir);
   return info ? info.top : null;
+}
+
+// 셸 명령이 돈 시간대 [from, to]에 이 파일의 작업 폴더 HEAD가 움직였고(다른 세션의 pull·merge·checkout 등) 그 이동이 이 파일을
+// 바꿨으면 true. Claude Code는 명령이 도는 동안 바뀐 파일을 누가 바꿨든 그 명령의 기록(bashEditDiff)에 적기 때문이다
+const reflogCache = new Map(); // 작업 폴더 뿌리 → { at, entries: [{ sha, ts }] } (새것부터)
+const moveDiffCache = new Map(); // 'old..new' → Set(바뀐 상대 경로)
+function headMovedFile(p, from, to) {
+  const dir = path.dirname(p);
+  if (!inGitTree(dir)) return false;
+  const info = gitInfo(dir);
+  if (!info) return false;
+  let c = reflogCache.get(info.top);
+  if (!c || Date.now() - c.at > 5000) {
+    let out = '';
+    try {
+      out = execFileSync('git', ['--no-optional-locks', '-C', info.top, 'reflog', 'show', '-n', '300', '--date=unix', '--format=%H %gd', 'HEAD'],
+        { encoding: 'utf8', timeout: 5000, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch { out = ''; }
+    const entries = [];
+    for (const l of out.split('\n')) {
+      const m = /^([0-9a-f]{40}) \S*@\{(\d+)\}$/.exec(l.trim());
+      if (m) entries.push({ sha: m[1], ts: Number(m[2]) * 1000 });
+    }
+    c = { at: Date.now(), entries };
+    reflogCache.set(info.top, c);
+  }
+  const rel = path.relative(info.top, p).split(path.sep).join('/');
+  for (let i = 0; i + 1 < c.entries.length; i++) {
+    const e = c.entries[i];
+    if (e.ts < from - 1000 || e.ts > to + 1000) continue;
+    const prev = c.entries[i + 1].sha;
+    if (prev === e.sha) continue;
+    const key = prev + '..' + e.sha;
+    let set = moveDiffCache.get(key);
+    if (!set) {
+      let out = '';
+      try {
+        out = execFileSync('git', ['--no-optional-locks', '-C', info.top, 'diff', '--name-only', '--no-renames', '-z', prev, e.sha],
+          { encoding: 'utf8', timeout: 8000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch { out = ''; }
+      set = new Set(out.split('\0').filter(Boolean));
+      if (moveDiffCache.size > 500) moveDiffCache.delete(moveDiffCache.keys().next().value);
+      moveDiffCache.set(key, set);
+    }
+    if (set.has(rel)) return true;
+  }
+  return false;
 }
 
 // 저장소의 최근 커밋과 그 파일 목록을 git 한 번으로 읽어 둔다.
@@ -2367,7 +2418,12 @@ function createModel() {
             }
           }
         }
-        for (const c of st.changes) if (c.ts >= sSince) changes.push(c);
+        for (const c of st.changes) {
+          if (c.ts < sSince) continue;
+          // 명령이 도는 동안 다른 세션이 git으로 바꾼 파일(한 번만 확인하고 결과를 기록에 남긴다)
+          if (!partial && c.kind === 'bash' && c.from && c.byGit === undefined) { c.byGit = headMovedFile(c.path, c.from, c.ts); dirty = true; }
+          if (!c.byGit) changes.push(c);
+        }
       }
       const codex = main.agent === 'codex';
       // 뿌리 세션 기록은 보는 기간 밖이고 하위 스레드(검토 등)만 걸린 Codex 세션: 바꾼 파일이 없으면 보여 줄 것이 없다

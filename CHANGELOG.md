@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.57.2
+
+- **Files that git changed while a command ran are no longer shown as that session's changes.** Claude Code records every file that changes while a Bash command runs as a change of that command, whoever changed it. So when another session pulled or merged into the same folder during a long command (for example one that waits for a few minutes), the files of those commits showed up under the waiting session. Now a file is left out when the folder's HEAD moved during the command and that move changed the file, unless the command itself ran git (pull, merge, checkout, commit and the like). Saved scan results are read again once after the update.
+
 ## 0.57.1
 
 - **The wake-up hook is added only where it is safe.** It needs a Claude Code that knows `asyncRewake` (2.1.327 or later). With an older or unknown version the command says so and changes nothing, and switching orchestration on does not offer it, because an older Claude Code might wait for the hook and keep the lead's turn from ending.
