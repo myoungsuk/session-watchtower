@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.56.1
+
+- **Turning the extension off no longer starts a new reader thread.** If the old reader thread answered while the extension was shutting down, that answer asked for a new read and started a new thread that nothing stopped, so the process could not end. In the full test suite this made one test file hang for 70 minutes now and then. The phone-board test now fails after 5 seconds, naming what is still alive, instead of hanging.
+
 ## 0.56.0
 
 - **The leader wakes up when a worker needs you.** Until now the leader saw a `Waiting:` or `Stalled:` line only at its next `wt-orch` command, so a worker could wait on a permission prompt while the leader sat idle and the user watched only the leader's tab. New `wt-orch watch`: the leader runs it in the background, and it ends (which wakes the leader with its output) as soon as a worker starts waiting for the user or a task stalls. The same event wakes it only once, also when the leader already saw it in a command, so it does not loop. Leader commands print `Watch: not running` while there are open workers and no watch. One watch per leader; it stops by itself when the leader's session ends.

@@ -28,11 +28,15 @@ async function until(fn, what, ms = 9000) {
 }
 
 let ext = null;
-// 전체 시험에서 가끔 이 파일이 끝나지 않았다(혼자 돌리면 재현 안 됨). 멈추면 어느 단계였는지 남긴다
+// 전체 시험에서 가끔 이 파일이 끝나지 않았다: 끄는 동안 옛 읽기 스레드의 답이 새 스레드를 띄웠다(12-15 고침, deactivate.test.js).
+// 무언가 또 프로세스를 붙잡으면 70분 멈추지 말고 5초 뒤 어느 단계·무엇이 남았는지 찍고 실패로 끝낸다
+// (beforeExit는 붙잡힌 것이 있으면 불리지 않아 쓰지 않는다)
 let step = 'start';
 const at = (name) => { step = name; };
-process.on('beforeExit', () => { if (step !== 'done') console.error('[builtin-board] stuck at step: ' + step); });
-test.after(async () => { at('deactivate'); if (ext) await ext.deactivate(); at('done'); });
+test.after(async () => {
+  at('deactivate'); if (ext) await ext.deactivate(); at('done');
+  setTimeout(() => { console.error('[builtin-board] still alive after ' + step + ': ' + JSON.stringify(process.getActiveResourcesInfo())); process.exit(1); }, 5000).unref();
+});
 
 test('꺼져 있으면 켤지 묻고, 켜면 이 창이 보드를 맡아 휴대폰 단추와 QR 패널이 나오며, 끄면 포트를 닫는다', { skip: process.platform === 'win32', timeout: 60000 }, async () => {
   const port = await freePort();

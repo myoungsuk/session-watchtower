@@ -30,6 +30,7 @@ const HOME = os.homedir();
 const SCRATCH_DIR_RE = /^\/tmp\/claude-[^/]+\/[^/]+\/[0-9a-f-]{36}\/scratchpad(?:\/(.*))?$/;
 
 let worker = null;
+let stopped = false; // 끈 뒤(deactivate): 옛 스레드의 늦은 답이 다시 읽기를 불러도 새 스레드를 띄우지 않는다(띄우면 프로세스가 끝나지 않는다)
 let reqId = 0;
 let inflight = false;
 let pending = null;
@@ -4929,6 +4930,7 @@ function ensureWorker() {
 }
 
 function requestScan(force) {
+  if (stopped) return;
   if (inflight) { pending = { force: !!(force || (pending && pending.force)) }; return; }
   inflight = true;
   try {
@@ -5033,7 +5035,7 @@ let statusSessions = [];
 let statusInflight = false;
 
 function requestStatus() {
-  if (statusInflight) return;
+  if (stopped || statusInflight) return;
   statusInflight = true;
   try {
     ensureWorker().postMessage({ type: 'status', id: ++reqId, opts: workerOpts() });
@@ -5978,6 +5980,7 @@ function mcpHtml(webview) {
 }
 
 function activate(context) {
+  stopped = false;
   ctx = context;
   aliveOnly = !!context.globalState.get(CTX_ALIVE, false);
   vscode.commands.executeCommand('setContext', CTX_ALIVE, aliveOnly);
@@ -6080,6 +6083,7 @@ function activate(context) {
 
 // 끌 때 읽은 결과를 한 번 저장하고 스레드를 닫는다
 function deactivate() {
+  stopped = true;
   if (timer) clearInterval(timer);
   if (orchTimer) { clearInterval(orchTimer); orchTimer = null; }
   removeWindowEntry();
