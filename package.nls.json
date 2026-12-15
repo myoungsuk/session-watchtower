@@ -81,5 +81,5 @@
   "config.newSessionTool.claude": "Claude Code: a new conversation in a tab.",
   "config.newSessionTool.codex": "Codex: a new Codex chat (the Codex extension, or the Codex CLI in a terminal when the extension is not installed).",
   "config.orchestration.maxWorkers": "How many worker sessions one leader may have open at the same time (1 to 3).",
-  "config.orchestration.usageLimitPercent": "Do not open new workers when the Claude plan usage is at this percent or more."
+  "config.orchestration.usageLimitPercent": "Do not open new workers when the Claude plan usage is at this percent or more. 0 (default): never refuse."
 }

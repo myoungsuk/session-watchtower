@@ -4255,7 +4255,7 @@ function orchCfg() {
   const c = vscode.workspace.getConfiguration('claudeSessionChanges');
   return {
     maxWorkers: Math.max(1, Math.min(orch.MAX_WORKERS, Number(c.get('orchestration.maxWorkers', orch.MAX_WORKERS)) || orch.MAX_WORKERS)),
-    usageLimit: (() => { const v = Number(c.get('orchestration.usageLimitPercent', 90)); return isFinite(v) && v > 0 ? Math.min(100, v) : 90; })(),
+    usageLimit: (() => { const v = Number(c.get('orchestration.usageLimitPercent', 0)); return isFinite(v) && v > 0 ? Math.min(100, v) : 0; })(), // 0 = 막지 않음(기본, 사용자 결정 12-15)
   };
 }
 
@@ -4300,8 +4300,9 @@ function toggleGroupOrch(id) {
   vscode.window.setStatusBarMessage(on ? L('Orchestration is on for the group "{0}".', cur.name) : L('Orchestration is off for the group "{0}".', cur.name), 4000);
 }
 
-// 사용 한도가 설정값 이상이면 그 이유(새 일꾼을 열지 않는다). 모델별 한도는 그 모델 이름이 들어간 것만 본다
+// 사용 한도가 설정값 이상이면 그 이유(새 일꾼을 열지 않는다). 설정이 0이면 보지 않는다. 모델별 한도는 그 모델 이름이 들어간 것만 본다
 function orchUsageBlock(model, limit) {
+  if (!limit) return '';
   let u = null;
   try { u = usage.readClaude(); } catch { u = null; }
   if (!u || !Array.isArray(u.windows)) return '';

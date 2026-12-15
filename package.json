@@ -2,7 +2,7 @@
   "name": "session-watchtower",
   "displayName": "Session Watchtower for Claude Code",
   "description": "%description%",
-  "version": "0.53.0",
+  "version": "0.53.1",
   "scripts": {
     "test": "node --test --test-timeout=180000 test/*.test.js",
     "shot": "bash tools/screenshot/run.sh"
@@ -531,8 +531,8 @@
         },
         "claudeSessionChanges.orchestration.usageLimitPercent": {
           "type": "number",
-          "default": 90,
-          "minimum": 1,
+          "default": 0,
+          "minimum": 0,
           "maximum": 100,
           "description": "%config.orchestration.usageLimitPercent%"
         },

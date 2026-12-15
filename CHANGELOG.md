@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.53.1
+
+- **Plan usage no longer stops new workers by default.** `wt-orch open` used to refuse when the Claude plan usage was at 90% or more. The setting `orchestration.usageLimitPercent` now defaults to 0, which means never refuse; set a percent (for example 90) to get the old check back.
+
 ## 0.53.0
 
 - **Stalled workers are found for you.** A task could stay "doing" for good when its worker went quiet without `wt-orch report`; only a lead that had set `notify_when_idle` and then checked would notice. Now a task in progress whose worker has been idle for 10 minutes, or whose session is not running, with no report, gets a warning on the board, and the lead's next `wt-orch` command (open, role, assign, list, close) starts with a `Stalled:` line for it. A worker waiting on a permission prompt is not counted (that is for the user). Closing a worker marks its tasks still in progress as failed ("closed without a report"), so the task list does not keep stale "doing" rows.
