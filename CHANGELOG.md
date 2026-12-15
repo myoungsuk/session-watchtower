@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.52.6
+
+- **The lead is told when the leader guide changed.** A lead's conversation keeps the `wt-orch help` text it read first, so after an update it kept following the old rules until someone sent it the new ones. `wt-orch help` now records which version of the guide the session read, and the lead commands (open, role, assign, list, close) print one line asking the lead to read `wt-orch help` again when the guide has changed since then (or was never read). Worker reports do not show it.
+
 ## 0.52.5
 
 - **No more "(not assigned)" tasks.** When a worker reported a task the lead had not assigned, the board showed it as "(not assigned)". `wt-orch report` now takes `--title "<task>"` and, without it, uses the worker's tab name.

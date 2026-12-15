@@ -126,6 +126,14 @@ test('assign·report·list: 일꾼이 끝 보고(done·failed·blocked)를 장�
   assert.strictEqual(t.status, 'done');
   assert.strictEqual(t.result, '설정 12개 정리함');
   r = await run(['list'], LEADER);
+  assert.match(r.out, /^Note: the leader guide has changed since you last read it/, '안내문을 안 읽은 대장에게 다시 읽으라고 알린다');
+  assert.strictEqual((await run(['help'], LEADER)).code, 0);
+  assert.doesNotMatch((await run(['list'], LEADER)).out, /leader guide has changed/, '읽은 뒤에는 알리지 않는다');
+  fs.writeFileSync(path.join(home, '.claude', 'session-watchtower', 'orch', 'help-seen', LEADER), '00000000');
+  assert.match((await run(['list'], LEADER)).out, /leader guide has changed/, '안내문이 바뀌면 다시 알린다');
+  assert.doesNotMatch((await run(['report', 'finished', 'x'], worker1)).out, /leader guide/, '일꾼 보고에는 알리지 않는다');
+  r = await run(['help'], LEADER);
+  r = await run(['list'], LEADER);
   assert.match(r.out, /Workers \(1\/3 open\):\n {2}조사 일꾼 · sonnet · idle/);
   assert.match(r.out, /1\. \[done\] README에서 설정 목록 뽑기 — 조사 일꾼 — 설정 12개 정리함/);
   r = await run(['report', 'done', 'x'], LEADER);

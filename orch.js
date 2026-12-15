@@ -367,8 +367,19 @@ async function main(argv, env, home, io) {
   const w = io || { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) };
   const out = (s) => w.out(s + '\n');
   const fail = (s) => { w.err('wt-orch: ' + s + '\n'); return 1; };
-  if (cmd === 'help' || cmd === '--help' || cmd === '-h') { out(HELP); return 0; }
+  // 대장 대화는 처음 읽은 안내문을 계속 들고 있다: 안내문이 바뀐 뒤 대장 명령을 쓰면 다시 읽으라고 한 줄 알린다
+  const helpTag = crypto.createHash('sha256').update(HELP).digest('hex').slice(0, 8);
+  const seenFile = UUID_RE.test(me) ? path.join(dirOf('help-seen', home), me) : '';
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    if (seenFile) { try { fs.mkdirSync(path.dirname(seenFile), { recursive: true }); fs.writeFileSync(seenFile, helpTag); } catch (e) { /* 기록 못 해도 안내문은 보인다 */ } }
+    out(HELP); return 0;
+  }
   if (!UUID_RE.test(me)) return fail('run this from a Claude Code session (CLAUDE_CODE_SESSION_ID is not set).');
+  if (['open', 'role', 'assign', 'list', 'close'].includes(cmd)) {
+    let seen = '';
+    try { seen = fs.readFileSync(seenFile, 'utf8').trim(); } catch (e) { /* 아직 안 읽음 */ }
+    if (seen !== helpTag) out('Note: the leader guide has changed since you last read it (or you have not read it yet). Run ~/.claude/session-watchtower/bin/wt-orch help and follow that version before going on.');
+  }
 
   if (cmd === 'open') {
     const model = String(opt.model || '');
