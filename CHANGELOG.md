@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.0
+
+- **Stalled workers are found for you.** A task could stay "doing" for good when its worker went quiet without `wt-orch report`; only a lead that had set `notify_when_idle` and then checked would notice. Now a task in progress whose worker has been idle for 10 minutes, or whose session is not running, with no report, gets a warning on the board, and the lead's next `wt-orch` command (open, role, assign, list, close) starts with a `Stalled:` line for it. A worker waiting on a permission prompt is not counted (that is for the user). Closing a worker marks its tasks still in progress as failed ("closed without a report"), so the task list does not keep stale "doing" rows.
+- **Open a worker with its task.** `wt-orch open` takes `--task "<task>"` and writes the task in the task list in the same step, so the board knows what every worker does from the start and the lead needs one call less per worker. `wt-orch help` asks the lead to always give it; `wt-orch assign` stays for a second task.
+
 ## 0.52.9
 
 - **The orchestration switch draws straight.** Its knob sat high and off-center at some zoom levels (half-pixel sizes), and the switch moved sideways from group to group because the worker count came after it and the rename and delete buttons appeared before it on hover. The switch now uses whole-pixel sizes with a centered knob, the count sits to its left, and the hover buttons come before it, so switches line up down the list.

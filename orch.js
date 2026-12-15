@@ -24,6 +24,8 @@ const ROLE_MAX = 40; // 확장의 그룹 역할 길이와 같다
 const DEPLOY_RE = /deploy|release|배포|승격|릴리스/i;
 const LEAD_RE = /^(lead|leader|대장|총괄|리더)$/i;
 const HANDOFF_MAX = 1000;
+const STALL_MS = 10 * 60 * 1000; // 하는 중인 일의 일꾼이 보고 없이 이보다 오래 쉬면 멈춘 것으로 본다
+const GONE_MS = 2 * 60 * 1000; // 일꾼 세션이 안 돌면 일을 맡긴 뒤 이만큼 지나서 멈춘 것으로 본다(막 연 일꾼은 세션 파일이 늦게 생길 수 있다)
 
 const rootDir = (home) => path.join(home || os.homedir(), '.claude', 'session-watchtower', 'orch');
 const dirOf = (name, home) => path.join(rootDir(home), name);
@@ -103,7 +105,7 @@ function liveSessions(home) {
     let alive = false;
     try { process.kill(Number(s.pid), 0); alive = true; } catch (e) { alive = !!(e && e.code === 'EPERM'); }
     if (!alive) continue;
-    out.set(s.sessionId, { name: String(s.name || ''), status: String(s.status || ''), waitingFor: String(s.waitingFor || ''), cwd: String(s.cwd || '') });
+    out.set(s.sessionId, { name: String(s.name || ''), status: String(s.status || ''), waitingFor: String(s.waitingFor || ''), cwd: String(s.cwd || ''), since: Number(s.statusUpdatedAt) || 0 });
   }
   return out;
 }
@@ -133,6 +135,23 @@ function stateText(live, w) {
   const s = live.get(w.sid);
   if (!s) return 'not running';
   return s.status === 'waiting' ? `waiting (${s.waitingFor || 'input'})` : s.status || 'running';
+}
+
+// 보고 없이 멈춘 일: 하는 중(doing)인데 일꾼이 오래 쉬거나 일꾼 세션이 안 돈다(Orca가 보고 없이 끝난 일꾼의 일을 실패로 돌리는 것과 같은 자리).
+// 권한 질문에서 기다리는 일꾼은 사용자 몫이라 넣지 않는다. 닫힌 일꾼의 일은 닫을 때 실패로 적는다. [{ t, w, why: 'idle'|'gone', min }]
+function stalledTasks(d, live, now) {
+  const at = now || Date.now();
+  const found = [];
+  for (const t of d.tasks) {
+    if (t.status !== 'doing' || !t.worker) continue;
+    const w = d.workers.find((x) => x.sid === t.worker);
+    if (!w || w.closedAt || w.pending) continue;
+    const s = live.get(w.sid);
+    if (!s) { if (at - (Number(t.since) || 0) > GONE_MS) found.push({ t, w, why: 'gone', min: 0 }); continue; }
+    const from = Math.max(Number(t.since) || 0, s.since || 0);
+    if (s.status === 'idle' && at - from > STALL_MS) found.push({ t, w, why: 'idle', min: Math.floor((at - from) / 60000) });
+  }
+  return found;
 }
 
 // 이름·제목·세션 ID 앞부분으로 일꾼 찾기
@@ -292,12 +311,14 @@ Only the lead of a group can open workers, and only while that group's Orchestra
 (the user makes the group and the lead in the Sessions view; outside a group, work as a single session).
 
 Leader commands (run in the leader session):
-  wt-orch open --model <sonnet|opus|...> --title "<short name>" [--role "<role>"]
+  wt-orch open --model <sonnet|opus|...> --title "<short name>" [--role "<role>"] --task "<task, one line>"
       Opens a new Claude Code tab with that model in this VS Code window, adds it to your group with that role
-      (default: worker), and prints its name. Then give it the work with SendMessage (to: that name, notify_when_idle: true).
+      (default: worker), writes the task in the task list (status doing) and prints its name.
+      Then give it the work with SendMessage (to: that name, notify_when_idle: true).
+      Always give --task: without it the board does not know what the worker is doing.
       Opening takes up to 3 minutes: run it with a Bash timeout of 300000 ms.
   wt-orch role "<worker>" "<role>"                 Change a worker's role (shown in the group and on the board).
-  wt-orch assign "<worker>" "<task, one line>"     Write a task for a worker in the task list (status doing).
+  wt-orch assign "<worker>" "<task, one line>"     Write another task for an open worker (status doing).
   wt-orch list                                     Workers (role, model, state, handoff file) and tasks.
   wt-orch close "<worker>" [--force] [--handoff <file> | --no-handoff]
       Close the worker's tab and take it out of the group (the task list keeps it). Refused while it is busy (unless --force) and while it has no handoff file
@@ -339,7 +360,9 @@ How a leader should work:
   - Before closing, make sure the worker wrote a handoff file (see below). Give that file to the next worker
     on the same topic under "Read first".
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
-    the worker stopped without reporting: run "wt-orch list" and check it.
+    the worker stopped without reporting: run "wt-orch list" and check it. Leader commands also print a
+    "Stalled:" line when a task is still in progress but its worker has been idle for 10 minutes or is not
+    running, with no report. Closing a worker marks its tasks still in progress as failed (closed without a report).
   - A worker that changes files should work in its own git worktree (tell it to use EnterWorktree).
   - A worker waiting for a permission prompt needs the user, not you: tell the user which tab.
   - Workers cannot open workers. A new worker starts in your permission mode, so your messages
@@ -379,17 +402,32 @@ async function main(argv, env, home, io) {
     let seen = '';
     try { seen = fs.readFileSync(seenFile, 'utf8').trim(); } catch (e) { /* 아직 안 읽음 */ }
     if (seen !== helpTag) out('Note: the leader guide has changed since you last read it (or you have not read it yet). Run ~/.claude/session-watchtower/bin/wt-orch help and follow that version before going on.');
+    const live0 = liveSessions(home);
+    for (const x of stalledTasks(readLedger(me, home), live0)) {
+      out(`Stalled: task ${x.t.n} "${x.t.title}" — ${nameNow(live0, x.w)} ${x.why === 'gone' ? 'is not running' : `has been idle for ${x.min} min`} and has not reported. Ask it with SendMessage, or close it (its tasks still in progress are then marked failed).`);
+    }
   }
 
   if (cmd === 'open') {
     const model = String(opt.model || '');
     const title = oneLine(opt.title, TITLE_MAX);
     const role = oneLine(opt.role, 400);
+    const task = oneLine(opt.task, 200);
+    if (opt.task !== undefined && !task) return fail('give the task in one line: --task "<task>"');
     const why = checkOpen({ leader: me, model, title, role }, home);
     if (why) return fail(why);
     const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role }, home);
     if (!r.ok) return fail(r.error || 'could not open the worker');
+    let n = 0;
+    if (task && r.sid) {
+      updateLedger(me, home, (d) => {
+        n = d.tasks.reduce((m, t) => Math.max(m, Number(t.n) || 0), 0) + 1;
+        const now = Date.now();
+        d.tasks.push({ n, title: task, worker: r.sid, who: r.name, status: 'doing', since: now, checked: now, result: '' });
+      });
+    }
     out(`Opened worker "${r.title}" (model ${r.model}${r.role ? ', role ' + r.role : ''}${r.mode ? ', permission mode ' + r.mode + ' like yours' : ''}).`);
+    if (n) out(`Task ${n} -> ${r.name}: ${task}`);
     out(`Send it work with SendMessage to: ${r.name}   (set notify_when_idle: true)`);
     if (r.guide === false) out(`Note: ${r.cwd || 'the project folder'} has no CLAUDE.md, so the worker starts without a project guide. Before giving work, write a short one (what the project is, folders, build and test, where decisions are written; 30 to 60 lines) or name a guide file under "Read first" in your first message.`);
     return 0;
@@ -481,7 +519,7 @@ async function main(argv, env, home, io) {
     const tasks = d.tasks.slice(-15);
     if (!tasks.length) out('  (none)');
     const whoNow = (t) => { const w = d.workers.find((x) => x.sid === t.worker); return w ? nameNow(live, w) : t.who; };
-    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${whoNow(t)}${t.result ? ' — ' + t.result : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
+    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${whoNow(t)}${t.result ? ' — ' + t.result : t.noReport ? ' — (closed without a report)' : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
     return 0;
   }
 
@@ -501,7 +539,14 @@ async function main(argv, env, home, io) {
     }
     const r = await sendRequest({ v: 1, op: 'close', leader: me, worker: w.sid }, home);
     if (!r.ok) return fail(r.error || 'could not close the worker');
-    out(`Closed "${w.name}".${r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}`);
+    // 보고 없이 닫힌 일은 실패로 적는다: 하는 중으로 남겨 두면 장부가 영영 맞지 않는다
+    const dropped = [];
+    updateLedger(me, home, (x) => {
+      for (const t of x.tasks) if (t.worker === w.sid && t.status === 'doing') { t.status = 'failed'; t.noReport = true; t.checked = Date.now(); dropped.push(t.n); }
+      if (!dropped.length) return false;
+      return undefined;
+    });
+    out(`Closed "${w.name}".${r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no report and is now failed (closed without a report).` : ''}`);
     return 0;
   }
 
@@ -510,7 +555,7 @@ async function main(argv, env, home, io) {
 
 module.exports = {
   MAX_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
-  ledgerOfWorker, liveSessions, stateText, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
+  ledgerOfWorker, liveSessions, stateText, stalledTasks, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
 if (require.main === module) {

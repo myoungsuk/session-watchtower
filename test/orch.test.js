@@ -165,7 +165,12 @@ test('대장마다 3개까지만 연다. 다른 대장의 장부는 따로다', 
   const leaderLog = path.join(projDir, LEADER + '.jsonl');
   const said = (mode) => fs.appendFileSync(leaderLog, JSON.stringify({ type: 'user', sessionId: LEADER, cwd: project, permissionMode: mode, message: { role: 'user', content: 'x' } }) + '\n');
   said('acceptEdits');
-  assert.strictEqual((await run(['open', '--model', 'opus', '--title', '검토 일꾼'], LEADER)).code, 0);
+  assert.match((await run(['open', '--model', 'opus', '--title', '넷째', '--task', ' '], LEADER)).err, /give the task in one line/, '빈 할 일은 열기 전에 막는다');
+  let r0 = await run(['open', '--model', 'opus', '--title', '검토 일꾼', '--task', '설정 검토'], LEADER);
+  assert.strictEqual(r0.code, 0, r0.err);
+  assert.match(r0.out, /Task \d+ -> 검토 일꾼: 설정 검토/, '열면서 할 일도 적는다');
+  const t0 = orch.readLedger(LEADER, home).tasks.find((t) => t.title === '설정 검토');
+  assert.ok(t0 && t0.status === 'doing' && t0.worker === orch.readLedger(LEADER, home).workers.find((w) => w.title === '검토 일꾼').sid, '할 일이 그 일꾼에게 묶인다');
   said('plan');
   assert.strictEqual((await run(['open', '--model', 'opus', '--title', '구현 일꾼'], LEADER)).code, 0);
   const ws = orch.readLedger(LEADER, home).workers;
@@ -400,6 +405,56 @@ test('일꾼 세션 이름을 바꾸면 보드와 wt-orch list가 지금 이름�
   } finally {
     setMemo('');
   }
+});
+
+test('보고 없이 멈춘 일: 오래 쉬거나 꺼진 일꾼의 하는 중인 일을 찾는다. 막 맡긴 일·바쁜 일꾼·권한 질문·닫힌 일꾼은 아니다', () => {
+  const now = Date.now();
+  const min = 60000;
+  const d = {
+    workers: [{ sid: 'w1', name: '가' }, { sid: 'w2', name: '나' }, { sid: 'w3', name: '다' }, { sid: 'w4', name: '라', closedAt: 1 }, { sid: 'w5', name: '마' }],
+    tasks: [
+      { n: 1, status: 'doing', worker: 'w1', since: now - 20 * min },
+      { n: 2, status: 'doing', worker: 'w2', since: now - 20 * min },
+      { n: 3, status: 'doing', worker: 'w3', since: now - 5 * min },
+      { n: 4, status: 'done', worker: 'w1', since: now - 30 * min },
+      { n: 5, status: 'doing', worker: 'w1', since: now - 3 * min },
+      { n: 6, status: 'doing', worker: 'w4', since: now - 30 * min },
+      { n: 7, status: 'doing', worker: 'w5', since: now - 30 * min },
+      { n: 8, status: 'doing', worker: 'w3', since: now - 1 * min },
+    ],
+  };
+  const live = new Map([
+    ['w1', { status: 'idle', since: now - 15 * min }],
+    ['w2', { status: 'busy', since: now - 15 * min }],
+    ['w5', { status: 'waiting', since: now - 15 * min }],
+  ]);
+  const got = orch.stalledTasks(d, live, now).map((x) => [x.t.n, x.why, x.min]);
+  assert.deepStrictEqual(got, [[1, 'idle', 15], [3, 'gone', 0]]);
+});
+
+test('멈춘 일은 대장 명령 맨 위와 보드에 알리고, 일꾼을 닫으면 보고 없던 일은 실패(보고 없이 닫힘)로 적는다', async () => {
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '검토 일꾼' && !x.closedAt);
+  assert.ok(w, '검토 일꾼이 열려 있다');
+  // 일을 맡긴 지 20분, 일꾼은 15분째 쉼
+  orch.updateLedger(LEADER, home, (d) => { for (const t of d.tasks) if (t.worker === w.sid && t.status === 'doing') t.since = Date.now() - 20 * 60000; });
+  for (const n of fs.readdirSync(sessDir)) {
+    const f = path.join(sessDir, n);
+    const x = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (x.sessionId === w.sid) fs.writeFileSync(f, JSON.stringify({ ...x, status: 'idle', statusUpdatedAt: Date.now() - 15 * 60000 }));
+  }
+  let r = await run(['list'], LEADER);
+  assert.match(r.out, /Stalled: task \d+ "설정 검토" — 새 검토 has been idle for 15 min and has not reported/);
+  const p = await ext._test.boardPayload('gtest');
+  assert.ok(p.ledger.tasks.some((t) => t.title === '설정 검토' && t.stall === '보고 없이 15분째 쉬고 있습니다.'), '보드 할 일 카드에 경고');
+  assert.doesNotMatch((await run(['report', 'finished', 'x'], w.sid)).out, /Stalled/, '일꾼 명령에는 띄우지 않는다');
+  r = await run(['close', '새 검토', '--no-handoff'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /had no report and is now failed/);
+  const left = orch.readLedger(LEADER, home).tasks.filter((t) => t.worker === w.sid);
+  assert.ok(left.length >= 2 && left.every((t) => t.status === 'failed' && t.noReport), '하는 중이던 일이 모두 실패로');
+  assert.doesNotMatch((await run(['list'], LEADER)).out, /Stalled/, '닫으면 더 알리지 않는다');
+  const p2 = await ext._test.boardPayload('gtest');
+  assert.ok(p2.ledger.tasks.some((t) => t.title === '설정 검토' && t.result === '보고 없이 닫혔습니다.'));
 });
 
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {

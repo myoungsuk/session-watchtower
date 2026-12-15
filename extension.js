@@ -2131,7 +2131,9 @@ async function boardPayload(id) {
     };
     // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)
     const today0 = new Date(); today0.setHours(0, 0, 0, 0);
-    const card = (t) => ({ n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
+    // 보고 없이 멈춘 일(하는 중인데 일꾼이 10분 넘게 쉬거나 세션이 안 돎)에는 경고를 붙인다
+    const stalls = new Map(orch.stalledTasks(d, live).map((x) => [x.t.n, x.why === 'gone' ? L('Its session is not running and it has not reported.') : L('Idle for {0} min without a report.', x.min)]));
+    const card = (t) => ({ n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (t.noReport ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
     const past = (t) => (t.status === 'done' || t.status === 'failed') && !((t.checked || 0) >= today0.getTime());
     ledger.tasks = d.tasks.filter((t) => !past(t)).reverse().map(card);
     ledger.old = d.tasks.filter(past).slice(-20).reverse().map(card);
@@ -2702,6 +2704,7 @@ function boardHtml(webview) {
   .item.failed { border-color: color-mix(in srgb, var(--bad) 70%, transparent); }
   .item .ttl { font-weight: 600; overflow-wrap: anywhere; }
   .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .item .sub.stall { color: var(--vscode-editorWarning-foreground, #cca700); }
   .item .tn { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .mk { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
@@ -2950,6 +2953,7 @@ function boardHtml(webview) {
       else {
         const hf = (f, shown) => (f ? '<span class="hf" data-act="openHandoff" data-path="' + esc(f) + '" title="' + esc(S.openFileTip + '\\n' + f) + '">' + esc(base(shown || f)) + '</span>' : '');
         const item = (t) => '<div class="item ' + esc(t.status) + '">' + mk(t.status) + '<div style="min-width:0"><div class="ttl">' + esc(t.title) + whoChip(t.who) + '</div>'
+          + (t.stall ? '<div class="sub stall">⚠ ' + esc(t.stall) + '</div>' : '')
           + (t.result || t.handoff ? '<div class="sub">' + esc(t.result) + (t.handoff ? (t.result ? ' · ' : '') + esc(S.handoff) + ' ' + hf(t.handoff, t.handoffShown) : '') + '</div>' : '')
           + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + '</span></div>';
         const wks = L0.workers.filter((w) => whoOk(w.name));
