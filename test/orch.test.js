@@ -49,6 +49,9 @@ function closingTabs(keep) {
   return closed;
 }
 const openTabs = () => stub.vscode.window.tabGroups.all.flatMap((g) => g.tabs);
+// 앞 탭 바꾸기 흉내: 탭 객체는 그대로 두고 앞에 있는 탭만 바꾼다(VS Code도 같은 탭이면 같은 객체를 준다)
+const activate = (label) => { for (const t of openTabs()) t.isActive = t.label === label; };
+const frontTab = () => (openTabs().find((t) => t.isActive) || {}).label;
 fx.claudeSession(home, project, LEADER, [{ type: 'user', sessionId: LEADER, cwd: project, message: { role: 'user', content: 'lead' } }, { type: 'custom-title', sessionId: LEADER, customTitle: '시험대장' }]);
 liveSession(LEADER, '시험대장');
 liveSession(MEMBER, '구성원');
@@ -108,10 +111,24 @@ test('대장이 open하면 그 모델로 세션을 만들어 탭으로 열고, �
   const P = 'mainThreadWebview-claudeVSCodePanel';
   stub.setTabs([[{ label: '시험대장', viewType: P, active: true }]]);
   const onCommand = stub.state.onCommand;
-  stub.state.onCommand = (id, sid) => { onCommand(id, sid); if (id === 'claude-vscode.editor.open' && sid !== LEADER) stub.setTabs([[{ label: '시험대장', viewType: P }, { label: '조사 일꾼', viewType: P, active: true }]]); };
+  stub.state.onCommand = (id, sid) => {
+    onCommand(id, sid);
+    if (id === 'claude-vscode.editor.open' && sid !== LEADER) {
+      stub.setTabs([[{ label: '시험대장', viewType: P }, { label: '조사 일꾼', viewType: P, active: true }]]);
+      // Claude Code는 새 탭을 연 뒤 1초 안에(입력칸 포커스 확인) 그 탭을 한 번 더 앞으로 올릴 수 있다
+      setTimeout(() => activate('조사 일꾼'), 300);
+    }
+    if (id === BACK) activate('시험대장');
+  };
   let r;
-  try { r = await run(['open', '--model', 'sonnet', '--title', '조사 일꾼'], LEADER); } finally { stub.state.onCommand = onCommand; stub.setTabs([]); }
+  let front;
+  try {
+    r = await run(['open', '--model', 'sonnet', '--title', '조사 일꾼'], LEADER);
+    await new Promise((res) => setTimeout(res, 400));
+    front = frontTab();
+  } finally { stub.state.onCommand = onCommand; stub.setTabs([]); }
   assert.strictEqual(r.code, 0, r.err);
+  assert.strictEqual(front, '시험대장', 'Claude Code가 새 탭을 한 번 더 올린 뒤에 돌아가서 보던 탭이 앞에 남는다');
   assert.match(r.out, /Opened worker "조사 일꾼" \(model sonnet, permission mode auto like yours\)/);
   assert.strictEqual(modeOf(orch.readLedger(LEADER, home).workers[0].sid), 'auto', '일꾼 탭도 대장과 같은 모드로 열린다');
   assert.match(r.out, /SendMessage to: 조사 일꾼/);
@@ -471,6 +488,39 @@ test('close: 글을 한 번도 받지 않은 일꾼(시험으로 연 일꾼)의 
   assert.doesNotMatch(r.out, /now failed/);
   assert.match(r.out, new RegExp(`never sent a message, so task ${n} was never started and is removed`));
   assert.ok(!orch.readLedger(LEADER, home).tasks.some((t) => t.worker === w.sid), '그 일꾼의 일이 장부에 없다');
+});
+
+test('사용자가 보던 일꾼 탭이 닫히면, 뒤로 열어 둔 새 일꾼 탭이 아니라 그 앞에 보던 탭으로 간다', async () => {
+  const P = 'mainThreadWebview-claudeVSCodePanel';
+  let r = await run(['open', '--model', 'haiku', '--title', '보던 일꾼'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  // 사용자는 대장 탭을 보다가 '보던 일꾼' 탭으로 옮겼다. VS Code는 최근에 앞에 있던 차례(mru)를 기억한다
+  let mru = ['보던 일꾼', '시험대장'];
+  stub.setTabs([[{ label: '시험대장', viewType: P }, { label: '보던 일꾼', viewType: P, active: true }]]);
+  const show = (label) => { activate(label); mru = [label, ...mru.filter((x) => x !== label)]; };
+  const onCommand = stub.state.onCommand;
+  stub.state.onCommand = (id, sid) => {
+    onCommand(id, sid);
+    if (id === 'claude-vscode.editor.open') { stub.vscode.window.tabGroups.all[0].tabs.push({ label: '새 일꾼', isActive: false, input: { viewType: P } }); show('새 일꾼'); }
+    if (id === BACK) show(mru[1]);
+  };
+  // 앞에 있던 탭을 닫으면 VS Code는 가장 최근에 앞에 있던 탭을 연다
+  const close = stub.vscode.window.tabGroups.close;
+  stub.vscode.window.tabGroups.close = async (t) => {
+    for (const g of stub.vscode.window.tabGroups.all) g.tabs = g.tabs.filter((x) => x !== t);
+    mru = mru.filter((x) => x !== t.label);
+    if (t.isActive) show(mru[0]);
+    return true;
+  };
+  try {
+    r = await run(['open', '--model', 'haiku', '--title', '새 일꾼'], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(frontTab(), '보던 일꾼', '새 일꾼을 연 뒤 보던 탭으로 돌아온다');
+    r = await run(['close', '보던 일꾼', '--no-handoff'], LEADER);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(frontTab(), '시험대장', '잠깐 앞에 왔던 새 일꾼 탭이 아니라 그 앞에 보던 대장 탭으로 간다');
+  } finally { stub.state.onCommand = onCommand; stub.vscode.window.tabGroups.close = close; stub.setTabs([]); }
+  assert.strictEqual((await run(['close', '새 일꾼', '--no-handoff'], LEADER)).code, 0);
 });
 
 test('보고 없이 멈춘 일: 오래 쉬거나 꺼진 일꾼의 하는 중인 일을 찾는다. 막 맡긴 일·바쁜 일꾼·권한 질문·닫힌 일꾼은 아니다', () => {

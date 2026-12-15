@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.7
+
+- **Going back to your tab no longer loses to Claude Code's own focus check.** Right after opening a tab, Claude Code checks for up to a second whether the tab is still in front and, if so, brings it to the front again. When the worker started quickly, Watchtower went back to your tab inside that second and the check then put the worker tab back in front. Watchtower now waits until that second is over before going back.
+- **When the worker tab you are reading is closed, you land on the tab you were on before it, not on a worker you never looked at.** VS Code shows the most recently used tab when the front tab closes, and a worker opened a moment earlier counts as recently used because it was briefly in front. If closing a worker would show such a worker tab, Watchtower goes one tab further back.
+
 ## 0.58.6
 
 - **Going back to your tab now works for workers opened with `--worktree`.** 0.58.4 recognised the new worker tab by its name, but a worker started in a worktree is not in Claude Code's session list, so its tab is first named *Claude Code* and you stayed on it. The worker tab is now recognised as the tab that came to the front when it opened, whatever its name.

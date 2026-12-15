@@ -3317,6 +3317,9 @@ function openTabSids(list) {
 let tabKey = '';
 let tabTimer = null;
 function onTabsChanged() {
+  // 사용자가 그 일꾼 탭을 직접 앞에 놓으면 본 탭이다(일꾼 탭을 닫아 VS Code가 앞에 놓은 것은 빼고)
+  const a = !closingWorkerTabs && activeTab();
+  if (a) unseenWorkerTabs.delete(a);
   if (tabTimer) return;
   tabTimer = setTimeout(() => {
     tabTimer = null;
@@ -4285,6 +4288,12 @@ async function newClaudeSessionWithModel() {
 // 지시·끝 보고·깨우기는 Claude Code의 SendMessage가 맡는다. 이 확장은 AI에게 글을 보내지 않는다.
 const ORCH_POLL_MS = 2000;
 const ORCH_OPEN_WAIT_MS = 30000; // 탭을 연 뒤 Claude Code가 그 세션을 띄울 때까지
+// Claude Code는 새 탭을 연 뒤 입력칸 포커스를 확인하며 그 탭이 앞에 있으면 한 번 더 앞으로 올린다(2.1.347: 200ms + 왕복 최대 800ms 안).
+// 그 확인보다 먼저 보던 탭으로 돌아가면 확인이 일꾼 탭을 다시 올려 놓을 수 있어, 연 지 이만큼 지난 뒤 돌아간다
+const ORCH_BACK_AFTER_MS = 1200;
+// 일꾼을 열며 잠깐 앞에 왔다가 뒤로 보낸 탭(사용자가 아직 안 본 탭). 보던 탭이 닫히면 VS Code는 가장 최근에 앞에 있던 이 탭을 연다
+const unseenWorkerTabs = new WeakSet();
+let closingWorkerTabs = 0;
 let orchTimer = null;
 let orchBusy = false;
 
@@ -4463,12 +4472,21 @@ async function closeWorkerTabs(w) {
   const s = sessionBySid(w.sid);
   const titles = [...new Set([s && s.title, w.title].filter(Boolean))];
   let tabs = 0;
-  for (let pass = 0; pass < 2; pass++) {
-    const left = claudeTabsOf(titles);
-    if (!left.length) return { tabs, tabsLeft: 0 };
-    if (pass) await new Promise((r) => setTimeout(r, 300)); // 닫힌 탭이 목록에서 빠지기를 잠깐 기다린다
-    for (const t of pass ? claudeTabsOf(titles) : left) { try { if (await vscode.window.tabGroups.close(t)) tabs++; } catch { /* 이미 닫힌 탭 */ } }
-  }
+  const front = activeTab();
+  closingWorkerTabs++;
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      const left = claudeTabsOf(titles);
+      if (!left.length) break;
+      if (pass) await new Promise((r) => setTimeout(r, 300)); // 닫힌 탭이 목록에서 빠지기를 잠깐 기다린다
+      for (const t of pass ? claudeTabsOf(titles) : left) { try { if (await vscode.window.tabGroups.close(t)) tabs++; } catch { /* 이미 닫힌 탭 */ } }
+    }
+    // 사용자가 보던 일꾼 탭을 닫았더니 VS Code가 아직 안 본 새 일꾼 탭을 앞에 놓았으면 그 앞에 보던 탭으로 한 번 더 간다
+    const now = activeTab();
+    if (front && now && now !== front && unseenWorkerTabs.has(now)) {
+      try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 가면 그대로 둔다 */ }
+    }
+  } finally { closingWorkerTabs--; }
   return { tabs, tabsLeft: claudeTabsOf(titles).length };
 }
 
@@ -4542,6 +4560,7 @@ async function orchOpen(id, req, leaderLive) {
   // 일꾼 탭은 열리면서 앞으로 와 사용자가 보던 대장 탭을 가린다(Claude Code의 탭 열기 명령에 포커스를 두는 인자가 없다)
   const before = activeTab();
   await openClaudeSession(made.sid);
+  const shownAt = Date.now();
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
   // 새로 앞에 온 Claude 탭이 일꾼 탭이다. 이름으로 찾지 않는다: worktree 일꾼은 Claude Code 목록에 없어 탭 이름이 일꾼 제목이 아니다
   let live = null;
@@ -4556,8 +4575,13 @@ async function orchOpen(id, req, leaderLive) {
   noteOpened();
   // 일꾼이 뜬 뒤(숨은 탭에서 세션이 뜨는지 확인 못 해 기다린 뒤) 열기 전에 보던 탭(대장·파일 등 종류 상관없이)으로 돌아간다:
   // VS Code의 "앞서 쓴 편집기 열기". 그사이 사용자가 다른 탭으로 옮겼거나, 열기 전에 열린 탭이 없었으면 그대로 둔다
-  if (before && opened && activeTab() === opened) {
-    try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
+  if (before && opened) {
+    const wait = shownAt + ORCH_BACK_AFTER_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (activeTab() === opened) {
+      try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
+      if (activeTab() !== opened) unseenWorkerTabs.add(opened);
+    }
   }
   const name = (live && live.name) || title;
   const folder = (live && live.cwd) || (wt ? wt.path : cwd);
