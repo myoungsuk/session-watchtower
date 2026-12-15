@@ -1,8 +1,8 @@
 {
   "name": "session-watchtower",
-  "displayName": "Session Watchtower for Claude Code",
+  "displayName": "Watchtower: Sessions & Orchestration for Claude Code",
   "description": "%description%",
-  "version": "0.55.0",
+  "version": "0.55.1",
   "scripts": {
     "test": "node --test --test-timeout=180000 test/*.test.js",
     "shot": "bash tools/screenshot/run.sh"
@@ -32,7 +32,7 @@
       "activitybar": [
         {
           "id": "claudeSessionChanges",
-          "title": "Session Watchtower",
+          "title": "Watchtower",
           "icon": "media/icon.svg"
         }
       ]
@@ -63,47 +63,47 @@
       {
         "command": "claudeSessionChanges.refresh",
         "title": "%command.refresh%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(refresh)"
       },
       {
         "command": "claudeSessionChanges.showAliveOnly",
         "title": "%command.showAliveOnly%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(filter)"
       },
       {
         "command": "claudeSessionChanges.showAll",
         "title": "%command.showAll%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(filter-filled)"
       },
       {
         "command": "claudeSessionChanges.pickWindow",
         "title": "%command.pickWindow%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(history)"
       },
       {
         "command": "claudeSessionChanges.pickArchiveAfter",
         "title": "%command.pickArchiveAfter%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(archive)"
       },
       {
         "command": "claudeSessionChanges.pickNewSessionTool",
         "title": "%command.pickNewSessionTool%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.newSessionWithModel",
         "title": "%command.newSessionWithModel%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.openSettings",
         "title": "%command.openSettings%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.openFileDiff",
@@ -149,18 +149,18 @@
       {
         "command": "claudeSessionChanges.searchConversations",
         "title": "%command.searchConversations%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(search)"
       },
       {
         "command": "claudeSessionChanges.copySummary",
         "title": "%command.copySummary%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.copyFolderSummary",
         "title": "%command.copyFolderSummary%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(clippy)"
       },
       {
@@ -170,35 +170,35 @@
       {
         "command": "claudeSessionChanges.resetOverlapIgnore",
         "title": "%command.resetOverlapIgnore%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.renameSession",
         "title": "%command.renameSession%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(edit)"
       },
       {
         "command": "claudeSessionChanges.createGroup",
         "title": "%command.createGroup%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(add)"
       },
       {
         "command": "claudeSessionChanges.openGroupBoard",
         "title": "%command.openGroupBoard%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(layout)"
       },
       {
         "command": "claudeSessionChanges.renameGroup",
         "title": "%command.renameGroup%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.deleteGroup",
         "title": "%command.deleteGroup%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.addToGroup",
@@ -215,42 +215,42 @@
       {
         "command": "claudeSessionChanges.planTeam",
         "title": "%command.planTeam%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(lightbulb)"
       },
       {
         "command": "claudeSessionChanges.phoneBoardPair",
         "title": "%command.phoneBoardPair%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(device-mobile)"
       },
       {
         "command": "claudeSessionChanges.phoneBoardOpen",
         "title": "%command.phoneBoardOpen%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(device-desktop)"
       },
       {
         "command": "claudeSessionChanges.phoneBoardToggle",
         "title": "%command.phoneBoardToggle%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(broadcast)"
       },
       {
         "command": "claudeSessionChanges.phoneBoardRevoke",
         "title": "%command.phoneBoardRevoke%",
-        "category": "Session Watchtower"
+        "category": "Watchtower"
       },
       {
         "command": "claudeSessionChanges.refreshUsage",
         "title": "%command.refreshUsage%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(sync)"
       },
       {
         "command": "claudeSessionChanges.checkMcp",
         "title": "%command.checkMcp%",
-        "category": "Session Watchtower",
+        "category": "Watchtower",
         "icon": "$(pulse)"
       }
     ],
@@ -482,7 +482,7 @@
       ]
     },
     "configuration": {
-      "title": "Session Watchtower",
+      "title": "Watchtower",
       "properties": {
         "claudeSessionChanges.lookbackHours": {
           "type": "number",

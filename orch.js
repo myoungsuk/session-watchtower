@@ -367,7 +367,7 @@ async function sendRequest(body, home) {
     if (r) { try { fs.unlinkSync(resp); } catch { /* 없음 */ } return r; }
   }
   try { fs.unlinkSync(path.join(dirOf('requests', home), id + '.json')); } catch { /* 이미 가져감 */ }
-  return { ok: false, error: 'Session Watchtower did not answer. Check that VS Code is open on this folder and Session Watchtower 0.50 or later is installed.' };
+  return { ok: false, error: 'Watchtower did not answer. Check that VS Code is open on this folder and the Watchtower extension (kms-labs.session-watchtower) 0.50 or later is installed.' };
 }
 
 const HELP = `wt-orch: open, track and close worker sessions from a leader Claude Code session (Session Watchtower).

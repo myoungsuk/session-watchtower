@@ -4890,8 +4890,8 @@ const explorerMarks = {
     const e = explorerLive.get(pathKey(uri.fsPath));
     if (!e || uri.scheme !== e.uri.scheme) return undefined;
     const d = e.state === 'approval'
-      ? new vscode.FileDecoration('!', L('"{0}" is waiting for your approval to edit this file · Session Watchtower', e.title), new vscode.ThemeColor('charts.blue'))
-      : new vscode.FileDecoration(spinTimer ? SPIN_FRAMES[spinFrame] : '●', L('Being edited now by "{0}" · Session Watchtower', e.title), new vscode.ThemeColor('charts.green'));
+      ? new vscode.FileDecoration('!', L('"{0}" is waiting for your approval to edit this file · Watchtower', e.title), new vscode.ThemeColor('charts.blue'))
+      : new vscode.FileDecoration(spinTimer ? SPIN_FRAMES[spinFrame] : '●', L('Being edited now by "{0}" · Watchtower', e.title), new vscode.ThemeColor('charts.green'));
     d.propagate = true;
     return d;
   },
@@ -5100,7 +5100,7 @@ function updateStatusBar() {
   statusItem.backgroundColor = groups.waiting.length ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
   const md = new vscode.MarkdownString(undefined, true);
   md.isTrusted = false;
-  md.appendMarkdown('**Session Watchtower**\n\n');
+  md.appendMarkdown('**Watchtower**\n\n');
   const line = (icon, label, list) => {
     if (!list.length) return;
     const clean = (t) => String(t || '').replace(/[\\`*_[\]<>|]/g, ' ');
@@ -5222,7 +5222,7 @@ function updateUsage() {
     for (const w of cw) if (w.scope && w.share) md += '\n' + L('{0} can use up to {1}% of the weekly limit; it has used {2}% so far.', w.scope, Math.round(w.share.allowance), Math.round(w.share.used)) + '\n';
     if (claude.breakdown && claude.breakdown.length) md += '\n' + L('This week by product: {0}', claude.breakdown.map((r) => r.name + ' ' + Math.round(r.percent) + '%').join(' · ')) + '\n';
     const mins = cfg().usageRefreshMinutes;
-    if (mins) md += '\n' + L('While you use Claude, Session Watchtower has Claude Code re-check this every {0} minutes. Click to re-check now.', mins) + '\n';
+    if (mins) md += '\n' + L('While you use Claude, Watchtower has Claude Code re-check this every {0} minutes. Click to re-check now.', mins) + '\n';
     else if (now - claude.at > 3600e3) md += '\n' + L('This is more than an hour old. Claude Code refreshes it when it checks your usage (for example /usage).') + '\n';
     md += '\n';
   }
@@ -5986,7 +5986,7 @@ function activate(context) {
   // 세션 숫자·사용량·대화 크기는 오른쪽에 나란히(사용자 요청). 다른 확장 항목이 사이에 끼지 않게 흔치 않은, 바로 붙은 우선순위를 쓴다
   const STATUS_PRIORITY = 9876.5432;
   statusItem = vscode.window.createStatusBarItem('claudeSessionChanges.status', vscode.StatusBarAlignment.Right, STATUS_PRIORITY + 0.0001);
-  statusItem.name = 'Session Watchtower';
+  statusItem.name = 'Watchtower';
   statusItem.command = SESSIONS_VIEW + '.focus';
   usageItem = vscode.window.createStatusBarItem('claudeSessionChanges.usage', vscode.StatusBarAlignment.Right, STATUS_PRIORITY);
   usageItem.name = L('Plan usage');

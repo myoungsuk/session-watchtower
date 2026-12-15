@@ -1,8 +1,10 @@
-# Session Watchtower for Claude Code
+# Watchtower: Sessions & Orchestration for Claude Code
 
-**See what every Claude Code session is doing, which files each one changed, and when one of them needs you.**
+**See what every Claude Code session is doing, which files each one changed and when one of them needs you, and let one lead session run worker sessions for you.**
 
 > Unofficial community extension. Not affiliated with or endorsed by Anthropic.
+>
+> Formerly *Session Watchtower for Claude Code*. The extension ID (`kms-labs.session-watchtower`), your settings and your data stay the same.
 
 <p>
 <img src="media/screenshot.png" width="349" alt="The Sessions view above the Changed files view in the VS Code side bar">
@@ -11,7 +13,7 @@
 
 *Real screenshots of the extension running in VS Code, with made-up demo sessions.*
 
-If you run several Claude Code sessions at once, you lose track quickly: which one is still working, which one stopped to ask you something, and which one changed that file. Session Watchtower puts the answers in one side bar and keeps them up to date.
+If you run several Claude Code sessions at once, you lose track quickly: which one is still working, which one stopped to ask you something, and which one changed that file. Watchtower puts the answers in one side bar and keeps them up to date. It can also let one lead session open, brief, track and close worker sessions, so you can watch one tab instead of many.
 
 ## At a glance
 
@@ -21,9 +23,12 @@ If you run several Claude Code sessions at once, you lose track quickly: which o
 - **Notifications**: when a session waits for your approval or answer, when two sessions change the same file, and when a working session goes quiet.
 - **Find things**: search what you wrote in any session and what it answered, or ask which sessions changed a file.
 - **Groups and a board per group**: put the sessions that work together (for example a watcher, a developer and a deployer) in a group, give each a role, and watch them on one board.
+- **Leader orchestration**: the lead of a group opens worker sessions with the model it picks, hands them tasks, and sees which worker is stalled, waiting for you or grown long ([details](#leader-orchestration-wt-orch)). Off by default.
+- **New session with a model**: start a conversation with Opus, Sonnet, Haiku or Fable without changing your default model.
 - **Housekeeping**: archive, rename, copy a summary of the changes as Markdown.
 - **Codex too**: Codex sessions appear next to Claude Code sessions.
-- **Plan usage in the status bar**: how much of your Claude Code and Codex limits you have used, read from files already on your machine.
+- **Plan usage and conversation size in the status bar**: how much of your Claude Code and Codex limits you have used, read from files already on your machine, and how full your open sessions are against their auto-compact point.
+- **Phone board**: the group board on your phone through your own Tailscale. Off by default.
 - **MCP servers**: the MCP servers Claude Code uses in this folder (yours, this folder's, the project's, plugins' and claude.ai connectors) and Codex's, with a status check and a switch to turn a Claude Code server off for this folder.
 
 It never touches your project files and never reads your Claude login. The extension itself sends nothing anywhere; two features run Claude Code's own commands that do: *Check status* in the MCP Servers view (`claude mcp list`) and the plan usage re-check (`claude -p /usage`).
@@ -112,7 +117,7 @@ A session with no changes inside the time range is not listed here. In the Sessi
 
 <img src="media/readme/explorer.gif" width="609" alt="The file Explorer: package.json has a turning badge and a green name, the test folder has a green dot">
 
-You do not have to keep the Session Watchtower side bar open. While a session is editing a file, VS Code's own Explorer shows it:
+You do not have to keep the Watchtower side bar open. While a session is editing a file, VS Code's own Explorer shows it:
 
 - **A turning badge and a green name** on the file, and on its editor tab.
 - **A green dot on the folders above it**, so you also notice edits inside a collapsed folder.
@@ -227,7 +232,7 @@ About the overlap warning:
 - Files that several sessions share on purpose can be silenced one by one from the notification, from the **⚠ badge** on the session row (click it to list the files, compare both changes or stop the warning for one or all of them), or with glob patterns in `overlapIgnore`. *Warn about overlapping edits for every file again* turns them back on. Claude Code's memory folder is ignored by default.
 - It warns after the fact, a few seconds after the change. It cannot stop an edit.
 
-Each notification is shown once per event and only for sessions of the folder open in this window, so several windows do not repeat each other. They also work while the Session Watchtower side bar is hidden: as long as a session is working in this folder, its log is read every few seconds in the background.
+Each notification is shown once per event and only for sessions of the folder open in this window, so several windows do not repeat each other. They also work while the Watchtower side bar is hidden: as long as a session is working in this folder, its log is read every few seconds in the background.
 
 ## Open a session from another program
 
@@ -259,7 +264,7 @@ The first search reads all conversation logs once to collect your own messages (
 
 <img src="media/readme/file.png" width="600" alt="A list of the two sessions that changed api.md">
 
-Right-click a file in the Explorer or an editor tab and choose **Session Watchtower: Which sessions changed this file?** Pick a session to see its change. It covers the selected time range.
+Right-click a file in the Explorer or an editor tab and choose **Watchtower: Which sessions changed this file?** Pick a session to see its change. It covers the selected time range.
 
 ## Copy a summary of the changes
 
@@ -458,7 +463,7 @@ All settings start with `claudeSessionChanges.`
 
 ## Commands
 
-Available from the Command Palette under **Session Watchtower**, and from the menus mentioned above.
+Available from the Command Palette under **Watchtower**, and from the menus mentioned above.
 
 | Command | What it does |
 |---|---|
@@ -492,7 +497,9 @@ Questions, bug reports and ideas are welcome: **k4858678@gmail.com**, or open an
 
 ## 한국어 요약
 
-Claude Code 세션을 여러 개 돌릴 때 **어느 세션이 일하는 중이고, 어느 세션이 멈춰서 나를 기다리고, 어느 세션이 어떤 파일을 바꿨는지**를 옆 창 하나에서 봅니다.
+Claude Code 세션을 여러 개 돌릴 때 **어느 세션이 일하는 중이고, 어느 세션이 멈춰서 나를 기다리고, 어느 세션이 어떤 파일을 바꿨는지**를 옆 창 하나에서 봅니다. 대장 세션 하나가 일꾼 세션을 열고, 일을 맡기고, 닫게 해서 대장 창 하나만 보고 일할 수도 있습니다.
+
+이름은 0.55.1부터 **Watchtower: Sessions & Orchestration for Claude Code**입니다(전 Session Watchtower for Claude Code). 확장 ID(`kms-labs.session-watchtower`)·설정·저장된 데이터는 그대로입니다.
 
 - **세션 상태 창**: 지금 탭에 띄워 둔 대화(탭 묶음마다 앞에 보이는 탭)는 바탕색과 왼쪽 막대로 따로 보입니다. 이 폴더의 세션마다 상태(작업 중·기다림·방금 끝남·쉼·꺼짐), 지금 하는 일, 변경 규모가 나옵니다. 실행 중이 아니어도 나오고, 다른 폴더 세션은 아래에 묶여 나오고, 누르면 그 폴더의 VS Code 창이 앞으로 나와 그 창에서 대화가 열립니다(그 폴더 창이 없으면 새 창을 열지 먼저 묻습니다).
 - **변경 파일 창**: 세션이 바꾼 파일과 줄 수가 나오고, 누르면 비교 화면이 열립니다. 지금 고치는 파일에는 초록 회전 표시가 붙습니다. 색은 git과 같습니다: 초록 A 새 파일, 노랑 M 수정, 빨강 D 지워짐, 회색 ? 추정.

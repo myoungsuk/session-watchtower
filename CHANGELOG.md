@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.55.1
+
+- **New name: Watchtower: Sessions & Orchestration for Claude Code** (formerly Session Watchtower for Claude Code). The extension now does more than watch sessions: a lead session can open, brief, track and close worker sessions. The side bar, the Command Palette category and the tooltips say *Watchtower*. The extension ID `kms-labs.session-watchtower`, settings and saved data are unchanged, so updates arrive as usual.
+- README: the summary at the top and *At a glance* now list leader orchestration, new sessions with a model, conversation size and the phone board.
+
 ## 0.55.0
 
 - **"Large" now means grown, not a fixed share.** A new session already starts at about 70k to 100k (instructions, tools and memory, plus its first reads), so a warning at half of a 300k auto-compact point left only 50k to 80k of real work, and a fresh worker would not have been much smaller. The `Large:` line and the yellow size on the board now come when a conversation has grown 100k past its first reply. The one-word reply Watchtower asks for to set a new session's model does not count as the first reply.
