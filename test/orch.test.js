@@ -1,6 +1,7 @@
 'use strict';
 // 대장 오케스트레이션 시험: wt-orch 명령(orch.js)의 장부와, 확장이 열기·닫기 요청을 받아 일꾼을 여는 흐름.
 // 실제 Claude는 부르지 않는다(가짜 claude). 살아 있는 세션은 ~/.claude/sessions/<pid>.json에 이 시험 프로세스 pid로 지어 넣는다.
+process.env.WT_ORCH_WATCH_MS = '50'; // watch 시험이 빨리 돌게(extension.js가 orch.js를 먼저 불러오므로 맨 위에 둔다)
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -516,6 +517,71 @@ test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보�
   const chip = p.ledger.workers.find((x) => x.sid === w.sid);
   assert.ok(chip && chip.big && /^190k \/ \d+k$/.test(chip.size), '보드 일꾼 칸에 크기와 경고: ' + JSON.stringify(chip));
   assert.strictEqual((await run(['close', '크기 일꾼', '--no-handoff'], LEADER)).code, 0);
+});
+
+test('watch: 일꾼이 사용자를 기다리면 끝나며 Waiting 줄을 찍고(대장을 깨움), 같은 기다림으로 두 번 깨우지 않는다', async () => {
+  const W = 'ffffffff-1111-4222-8333-444444444444'; // 장부가 없는 세션
+  const none = await orch.main(['watch'], { CLAUDE_CODE_SESSION_ID: W }, home, { out: () => {}, err: () => {} });
+  assert.strictEqual(none, 1, '장부가 없으면 볼 것이 없다');
+  const o = await run(['open', '--model', 'sonnet', '--title', '깨우기 일꾼', '--task', '깨우기 보기'], LEADER);
+  assert.strictEqual(o.code, 0, o.err);
+  assert.match(o.out, /Watch: not running\. Start "~\/\.claude\/session-watchtower\/bin\/wt-orch watch" with Bash run_in_background/);
+  const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '깨우기 일꾼' && !x.closedAt);
+  liveSession(w.sid, '깨우기 일꾼');
+  const startWatch = () => {
+    const out = [];
+    const p = orch.main(['watch'], { CLAUDE_CODE_SESSION_ID: LEADER }, home, { out: (s) => out.push(s), err: (s) => out.push(s) });
+    return { p, out };
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 200));
+  let a = startWatch();
+  await tick();
+  assert.strictEqual(orch.watchPid(LEADER, home), process.pid, 'pid 파일');
+  assert.doesNotMatch((await run(['list'], LEADER)).out, /Watch: not running/, 'watch가 돌면 안내하지 않는다');
+  const b = startWatch();
+  assert.strictEqual(await b.p, 0);
+  assert.match(b.out.join(''), /Already watching \(process \d+\)/, '대장마다 하나만');
+  // 일꾼이 권한 질문에서 멈추면 watch가 끝난다
+  const waiting = (on) => {
+    for (const n of fs.readdirSync(sessDir)) {
+      const f = path.join(sessDir, n);
+      const x = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (x.sessionId === w.sid) fs.writeFileSync(f, JSON.stringify({ ...x, status: on ? 'waiting' : 'idle', waitingFor: on ? 'permission' : '' }));
+    }
+  };
+  waiting(true);
+  assert.strictEqual(await a.p, 0);
+  assert.match(a.out.join(''), /Waiting: 깨우기 일꾼 is waiting for the user \(permission\)[\s\S]*start "wt-orch watch" again/);
+  assert.strictEqual(orch.watchPid(LEADER, home), 0, '끝나면 pid 파일을 지운다');
+  // 같은 기다림으로는 다시 깨우지 않는다. 기다림이 풀렸다가 다시 오면 깨운다
+  a = startWatch();
+  let done = false;
+  a.p.then(() => { done = true; });
+  await tick();
+  assert.strictEqual(done, false, '이미 알린 기다림');
+  waiting(false);
+  await tick();
+  assert.strictEqual(done, false);
+  waiting(true);
+  assert.strictEqual(await a.p, 0);
+  assert.match(a.out.join(''), /Waiting: 깨우기 일꾼/);
+  // 대장 명령으로 이미 본 기다림도 watch가 다시 알리지 않는다
+  waiting(false);
+  a = startWatch();
+  done = false;
+  a.p.then(() => { done = true; });
+  await tick();
+  waiting(true);
+  assert.match((await run(['list'], LEADER)).out, /Waiting: 깨우기 일꾼/);
+  await tick();
+  assert.strictEqual(done, false, 'list로 본 것은 watch가 깨우지 않는다');
+  waiting(false);
+  await tick();
+  waiting(true);
+  assert.strictEqual(await a.p, 0);
+  waiting(false);
+  assert.match(orch.HELP, /wt-orch watch {2,}Run it with Bash run_in_background/);
+  assert.strictEqual((await run(['close', '깨우기 일꾼', '--no-handoff'], LEADER)).code, 0);
 });
 
 test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명령은 막는다', async () => {
