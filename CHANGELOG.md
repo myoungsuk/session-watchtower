@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.8
+
+- **`wt-orch open --worktree` now gives the worker's real SendMessage address.** A worker started in a worktree is not in Claude Code's session list, so for its first second or two its session name is a folder name (such as *my-project-e7*) and only then becomes the worker's title. `wt-orch open` printed and recorded that first name, which the lead could not send to. Watchtower now waits up to 5 seconds for the name to become the title and gives that.
+
 ## 0.58.7
 
 - **Going back to your tab no longer loses to Claude Code's own focus check.** Right after opening a tab, Claude Code checks for up to a second whether the tab is still in front and, if so, brings it to the front again. When the worker started quickly, Watchtower went back to your tab inside that second and the check then put the worker tab back in front. Watchtower now waits until that second is over before going back.

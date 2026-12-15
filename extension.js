@@ -4291,6 +4291,8 @@ const ORCH_OPEN_WAIT_MS = 30000; // 탭을 연 뒤 Claude Code가 그 세션을 
 // Claude Code는 새 탭을 연 뒤 입력칸 포커스를 확인하며 그 탭이 앞에 있으면 한 번 더 앞으로 올린다(2.1.347: 200ms + 왕복 최대 800ms 안).
 // 그 확인보다 먼저 보던 탭으로 돌아가면 확인이 일꾼 탭을 다시 올려 놓을 수 있어, 연 지 이만큼 지난 뒤 돌아간다
 const ORCH_BACK_AFTER_MS = 1200;
+// worktree 일꾼은 Claude Code 목록에 없어 막 떴을 때 세션 이름(SendMessage 주소)이 폴더 이름이고, 1 ~ 2초 뒤 제목으로 바뀐다. 그 이름을 이만큼 기다린다
+const ORCH_NAME_WAIT_MS = 5000;
 // 일꾼을 열며 잠깐 앞에 왔다가 뒤로 보낸 탭(사용자가 아직 안 본 탭). 보던 탭이 닫히면 VS Code는 가장 최근에 앞에 있던 이 탭을 연다
 const unseenWorkerTabs = new WeakSet();
 let closingWorkerTabs = 0;
@@ -4591,6 +4593,12 @@ async function orchOpen(id, req, leaderLive) {
     if (activeTab() === opened) {
       try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
       if (activeTab() !== opened) unseenWorkerTabs.add(opened);
+    }
+  }
+  if (wt && live && live.name !== title) {
+    for (const until = Date.now() + ORCH_NAME_WAIT_MS; Date.now() < until && live.name !== title;) {
+      await new Promise((r) => setTimeout(r, 300));
+      live = orch.liveSessions(HOME).get(made.sid) || live;
     }
   }
   const name = (live && live.name) || title;

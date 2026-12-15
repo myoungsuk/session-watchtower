@@ -31,6 +31,13 @@ function liveSession(sid, name, extra) {
   fakePid++;
   fs.writeFileSync(path.join(sessDir, `${900000 + fakePid}.json`), JSON.stringify({ pid: process.pid, sessionId: sid, cwd: project, name, status: 'idle', ...extra }));
 }
+function setLiveName(sid, name) {
+  for (const n of fs.readdirSync(sessDir)) {
+    const f = path.join(sessDir, n);
+    const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (d.sessionId === sid) fs.writeFileSync(f, JSON.stringify({ ...d, name }));
+  }
+}
 function setStatus(sid, status) {
   for (const n of fs.readdirSync(sessDir)) {
     const f = path.join(sessDir, n);
@@ -821,9 +828,18 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
   fs.chmodSync(wrap, 0o755);
   ext._test.setClaudeBin(wrap);
   fs.mkdirSync(path.join(project, '.git'));
+  // worktree 일꾼은 Claude Code 목록에 없어, 막 떴을 때 세션 이름(SendMessage 주소)이 폴더 이름이고 잠시 뒤 제목으로 바뀐다
+  const plainOpen = stub.state.onCommand;
+  stub.state.onCommand = (id, sid) => {
+    plainOpen(id, sid);
+    if (id !== 'claude-vscode.editor.open' || !orch.UUID_RE.test(String(sid))) return;
+    setLiveName(sid, 'demo-app-e7');
+    setTimeout(() => setLiveName(sid, '트리 일꾼'), 1500);
+  };
   try {
-    r = await run(['open', '--model', 'sonnet', '--title', '트리 일꾼', '--worktree'], LEADER);
+    try { r = await run(['open', '--model', 'sonnet', '--title', '트리 일꾼', '--worktree'], LEADER); } finally { stub.state.onCommand = plainOpen; }
     assert.strictEqual(r.code, 0, r.err);
+    assert.match(r.out, /SendMessage to: 트리 일꾼 /, '주소는 바뀐 뒤의 이름(제목)이다');
     const args = fs.readFileSync(argsFile, 'utf8');
     const m = args.match(/ -w (orch-[0-9a-f]{8}) /);
     assert.ok(m, 'claude -w <이름>: ' + args);
@@ -833,6 +849,7 @@ test('open --worktree: git 저장소에서만, claude -w로 새 worktree에서 �
     assert.match(r.out, new RegExp(`Note: the tab started in .*not in its worktree\\. Tell the worker to use EnterWorktree with the name ${m[1]}`));
     const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '트리 일꾼' && !x.closedAt);
     assert.strictEqual(w.worktree, m[1]);
+    assert.strictEqual(w.name, '트리 일꾼', '장부에도 바뀐 뒤의 이름을 적는다');
     // worktree 없이 같은 폴더에 열면 함께 쓰는 일꾼을 알린다(worktree 일꾼은 빼고)
     // 일꾼이 뜰 때 앞 탭이 일꾼 탭이 아니면(사용자가 다른 탭으로 옮김) 돌아가지 않는다
     stub.setTabs([[{ label: '시험대장', viewType: 'mainThreadWebview-claudeVSCodePanel' }, { label: 'README', active: true }]]);
