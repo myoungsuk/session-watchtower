@@ -607,11 +607,14 @@ async function renameSession(arg) {
 // 기록에 한 줄만 덧붙이면 열린 탭 이름은 그대로 남는다(Claude Code는 탭 이름을 메모리에 들고 있다, 2.1.346 확인).
 // 이 명령은 앞에 보이는 탭만 바꾸므로, 그 대화를 앞으로 가져온 뒤 앞 탭이 정말 그 대화인지 확인하고 부른다. 아니면 기록에 덧붙이는 길로 간다.
 const CLAUDE_RENAME_TAB = 'claude-vscode.renameSessionTab';
-function activeClaudeTab() {
+function activeTab() {
   const tg = vscode.window.tabGroups;
   if (!tg) return null;
   const g = tg.activeTabGroup || (tg.all || []).find((x) => x.isActive);
-  const t = g && (g.activeTab || (g.tabs || []).find((x) => x.isActive));
+  return (g && (g.activeTab || (g.tabs || []).find((x) => x.isActive))) || null;
+}
+function activeClaudeTab() {
+  const t = activeTab();
   return t && t.input && typeof t.input.viewType === 'string' && CLAUDE_PANEL_RE.test(t.input.viewType) ? t : null;
 }
 async function renameInClaudeTab(s) {
@@ -4534,8 +4537,7 @@ async function orchOpen(id, req, leaderLive) {
   const mode = copyLeaderMode(req.leader, made.sid);
   requestScan(true);
   // 일꾼 탭은 열리면서 앞으로 와 사용자가 보던 대장 탭을 가린다(Claude Code의 탭 열기 명령에 포커스를 두는 인자가 없다)
-  const fromLeader = activeClaudeTab();
-  const backToLeader = !!(fromLeader && tabLabelMatches(leaderTitle, fromLeader.label));
+  const before = activeTab();
   await openClaudeSession(made.sid);
   // 탭을 열면 Claude Code가 그 세션을 띄운다. 띄워져야 SendMessage가 닿는다. 그때의 이름이 SendMessage 주소다
   let live = null;
@@ -4544,10 +4546,12 @@ async function orchOpen(id, req, leaderLive) {
     if (live) break;
     await new Promise((r) => setTimeout(r, 500));
   }
-  // 대장 탭을 보고 있었으면, 일꾼이 뜬 뒤(숨은 탭에서 세션이 뜨는지 확인 못 해 기다린 뒤) 대장 탭을 다시 앞으로 가져온다.
-  // 그사이 사용자가 다른 탭으로 옮겼으면 그대로 둔다
-  const front = backToLeader && activeClaudeTab();
-  if (front && tabLabelMatches(title, front.label)) await openClaudeSession(req.leader);
+  // 일꾼이 뜬 뒤(숨은 탭에서 세션이 뜨는지 확인 못 해 기다린 뒤) 열기 전에 보던 탭(대장·파일 등 종류 상관없이)으로 돌아간다:
+  // VS Code의 "앞서 쓴 편집기 열기". 그사이 사용자가 다른 탭으로 옮겼거나, 열기 전에 열린 탭이 없었으면 그대로 둔다
+  const front = before && activeClaudeTab();
+  if (front && tabLabelMatches(title, front.label) && !tabLabelMatches(title, before.label)) {
+    try { await vscode.commands.executeCommand('workbench.action.openPreviousRecentlyUsedEditor'); } catch { /* 못 돌아가면 일꾼 탭에 둔다 */ }
+  }
   const name = (live && live.name) || title;
   const folder = (live && live.cwd) || (wt ? wt.path : cwd);
   // worktree 없이 같은 폴더에서 일하는 다른 열린 일꾼(둘 다 파일을 고치면 서로 덮어쓴다)

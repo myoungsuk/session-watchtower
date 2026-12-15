@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.58.3
+## 0.58.4
 
-- **Opening a worker no longer leaves you on the worker's tab.** Claude Code brings a newly opened conversation tab to the front and has no way to open it in the background, so every `wt-orch open` took you away from the lead's tab you were reading. If you were looking at the lead's tab, Watchtower now brings it back once the worker is running. If you moved to another tab in the meantime, it is left alone.
+- **Opening a worker takes you back to the tab you were on.** Claude Code brings a newly opened conversation tab to the front and has no way to open it in the background, so every `wt-orch open` took you away from what you were reading. Once the worker is running, Watchtower now goes back to the tab you were on before, whatever it was (the lead's tab, a file, a diff). If you moved to another tab in the meantime, it is left alone.
 
 ## 0.58.2
 
