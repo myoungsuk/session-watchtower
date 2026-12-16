@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.62.0
+
+- **Hand off in one press.** *Hand off* no longer asks you to paste a request. It runs a copy of the conversation in the background (`claude -p --resume <session> --fork-session --no-session-persistence`, same model, plan mode, hooks off), saves the copy's reply as the handoff note, and starts the new session. The copy is not saved, the old log is untouched, and with the same model and tools it reuses the old session's prompt cache (a 121k conversation: 121k read from cache, 2k written, 10 seconds). If the copy fails, you can still copy the request and paste it as before.
+- **Board colors match the Sessions view.** Working is green, waiting blue and just finished orange on the board too (session dots, state text and worker lanes); a task in progress is green.
+
 ## 0.61.1
 
 - The green strip of a working row pulses slowly, so a working session still shows motion without the old spinning dot (no motion when the system asks for reduced motion).

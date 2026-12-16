@@ -1,7 +1,8 @@
 'use strict';
 // 대화 크기 색(첫 답보다 커진 만큼)·식음 표시·"새 세션으로 넘기기" 시험.
-// 넘기기: 옛 세션에 인계 파일을 쓰라는 글을 클립보드에 넣고 옛 세션을 연다 → 인계 파일이 생기고 옛 세션이 쉬면
-// 같은 모델로 새 세션을 만들어(첫 질문에 인계 글을 넣어) 열고, 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다
+// 넘기기(0.62.0): 옛 대화를 저장하지 않는 복제본(claude -p --resume --fork-session --no-session-persistence)으로 열어 인계 글을 받고,
+// 같은 모델로 새 세션을 만들어(첫 질문에 인계 글을 넣어) 열고, 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다.
+// 복제가 실패하면 예전처럼 인계를 부탁하는 글을 클립보드에 넣고 옛 세션을 연다 → 인계 파일이 생기면 이어 간다
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -34,8 +35,17 @@ fs.mkdirSync(path.dirname(groupsFile()), { recursive: true });
 fs.writeFileSync(groupsFile(), JSON.stringify({ groups: [{ id: 'g1', name: '조아', lead: OLD, members: { [OLD]: { role: '대장', at: 1 }, [MATE]: { role: '관리 앱', at: 2 } } }] }));
 
 const log = path.join(home, 'fake-claude.log');
+const forkLog = path.join(home, 'fake-fork.log');
+const forkFail = path.join(home, 'fork-fail');
 const fakeBin = path.join(home, 'fake-claude');
 fs.writeFileSync(fakeBin, `#!/bin/sh
+case " $* " in *" --fork-session "*)
+  printf '%s\\n' "$PWD" "$@" > '${forkLog}'
+  cat >> '${forkLog}'
+  if [ -f '${forkFail}' ]; then printf '%s\\n' '{"type":"result","is_error":true,"result":"Session not found"}'; exit 1; fi
+  printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"# 인계\\n목표: 판 만들기"}'
+  exit 0;;
+esac
 printf '%s\\n' "$PWD" "$@" > '${log}'
 cat >> '${log}'
 sid=''; prev=''
@@ -107,18 +117,27 @@ test('줄에 크기 막대·식음·넘기기 단추 정보가 실린다', async
   assert.match(r.gauge.text, /^\d+k · \+\d+k since start$/, '막대 글: ' + r.gauge.text);
 });
 
-test('넘기기: 요청 글 → 인계 파일 → 같은 모델 새 세션, 그룹 자리와 대장 지위를 옮긴다', async () => {
+test('넘기기: 복제본이 쓴 인계 글 → 같은 모델 새 세션, 그룹 자리와 대장 지위를 옮긴다(붙여 넣기 없음)', async () => {
   stub.calls.length = 0;
-  web.send({ type: 'handoff', sid: OLD });
-  await waitFor(() => stub.state.clipboard, '클립보드');
-  const note = path.join(home, '.claude', 'session-watchtower', 'handoff', OLD + '.md');
-  assert.ok(stub.state.clipboard.includes(note), '인계 파일 경로');
-  assert.ok(stub.state.clipboard.includes(oldFile), '옛 대화 기록 경로');
-  assert.ok(stub.calls.some((c) => c[0] === 'claude-vscode.editor.open' && c[1] === OLD), '옛 세션을 연다');
-  assert.strictEqual(fs.statSync(path.dirname(note)).mode & 0o777, 0o700);
+  stub.state.clipboard = '';
   fs.rmSync(log, { force: true });
-  fs.writeFileSync(note, '# 인계\n목표: 판 만들기\n');
+  web.send({ type: 'handoff', sid: OLD });
   const made = await waitFor(() => stub.calls.find((c) => c[0] === 'claude-vscode.editor.open' && c[1] !== OLD), '새 세션 열기');
+  assert.strictEqual(stub.state.clipboard, '', '클립보드는 쓰지 않는다');
+  // 복제본: 옛 세션을 저장하지 않는 복제로, 같은 모델(캐시)·plan 모드(읽기만)·훅 끔
+  const [fcwd, ...frest] = fs.readFileSync(forkLog, 'utf8').split('\n');
+  assert.strictEqual(fcwd, project);
+  const ftext = frest.join('\n');
+  assert.match(ftext, new RegExp('--resume\n' + OLD + '\n--fork-session\n--no-session-persistence\n--model\nclaude-opus-5-5\n--permission-mode\nplan\n'), '복제 인자: ' + ftext.slice(0, 300));
+  const sf = ftext.match(/--settings\n(.+)\n/);
+  assert.ok(sf && JSON.parse(fs.readFileSync(sf[1], 'utf8')).disableAllHooks === true, '훅을 끈 설정 파일');
+  assert.doesNotMatch(ftext, /--tools\n/, '도구 목록은 그대로(바꾸면 프롬프트 캐시가 깨진다)');
+  assert.match(ftext, /temporary copy/, '복제본에게 복제본임을 알린다');
+  assert.ok(ftext.includes(oldFile), '옛 대화 기록 경로');
+  const note = path.join(home, '.claude', 'session-watchtower', 'handoff', OLD + '.md');
+  assert.strictEqual(fs.readFileSync(note, 'utf8'), '# 인계\n목표: 판 만들기\n', '복제본의 답이 인계 파일이 된다');
+  assert.strictEqual(fs.statSync(note).mode & 0o777, 0o600);
+  assert.strictEqual(fs.statSync(path.dirname(note)).mode & 0o777, 0o700);
   const sid = made[1];
   const [cwd, ...rest] = fs.readFileSync(log, 'utf8').split('\n');
   assert.strictEqual(cwd, project);
@@ -132,6 +151,25 @@ test('넘기기: 요청 글 → 인계 파일 → 같은 모델 새 세션, 그�
   assert.deepStrictEqual(Object.keys(g.members).sort(), [MATE, sid].sort(), '옛 세션 자리를 새 세션이 받는다');
   assert.strictEqual(g.members[sid].role, '대장');
   assert.strictEqual(g.lead, sid);
+});
+
+test('넘기기: 복제가 실패하면 묻고, 고르면 예전처럼 요청 글을 복사해 옛 세션을 열고 인계 파일을 기다린다', async () => {
+  stub.calls.length = 0;
+  stub.state.clipboard = '';
+  fs.writeFileSync(forkFail, '');
+  const note = path.join(home, '.claude', 'session-watchtower', 'handoff', OLD + '.md');
+  fs.rmSync(note, { force: true });
+  stub.state.answer = (m, b) => (b.includes('Copy the request instead') ? 'Copy the request instead' : undefined);
+  web.send({ type: 'handoff', sid: OLD });
+  await waitFor(() => stub.state.clipboard, '클립보드');
+  assert.ok(stub.state.clipboard.includes(note), '인계 파일 경로');
+  assert.ok(stub.state.clipboard.includes(oldFile), '옛 대화 기록 경로');
+  assert.ok(stub.calls.some((c) => c[0] === 'claude-vscode.editor.open' && c[1] === OLD), '옛 세션을 연다');
+  fs.writeFileSync(note, '# 인계\n목표: 다시\n');
+  await waitFor(() => stub.calls.find((c) => c[0] === 'claude-vscode.editor.open' && c[1] !== OLD), '새 세션 열기');
+  fs.rmSync(forkFail, { force: true });
+  stub.state.answer = null;
+  assert.ok(stub.calls.some((c) => c[0] === 'warn' && /Session not found/.test(c[1])), '실패 까닭을 보인다');
 });
 
 test('보드 표의 제목 짝짓기는 "(continued)"·"(이어서)"를 떼고 본다', () => {

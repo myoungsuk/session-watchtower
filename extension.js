@@ -2724,19 +2724,20 @@ function boardHtml(webview) {
   .leadtag { display: inline-flex; align-items: center; font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 999px; font-weight: 600; color: var(--vscode-editor-background); background: var(--gold); white-space: nowrap; }
   .dot { display: inline-block; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
   /* 도는 고리: 테두리 한 변을 투명하게 하는 방식은 투명한 변과 색 있는 변이 만나는 모서리가 비스듬히 잘려 고리 끝이 깨져 보였다. 원뿔 그라데이션을 고리 모양으로 오려 끝을 곧게 한다 */
-  .dot.busy, .mk.doing { background: conic-gradient(transparent 0 25%, var(--run) 25%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: spin 0.9s linear infinite; }
-  .dot.waiting { border: 2px dashed var(--bad); }
-  .dot.done { background: var(--ok); }
+  /* 세션 상태 색은 옆 창과 같게(0.62.0): 작업 중 초록·기다림 파랑·방금 끝남 주황. 할 일의 "하는 중"도 초록 */
+  .dot.busy, .mk.doing { background: conic-gradient(transparent 0 25%, var(--ok) 25%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: spin 0.9s linear infinite; }
+  .dot.waiting { border: 2px dashed var(--info); }
+  .dot.done { background: var(--run); }
   .dot.idle { border: 1.5px solid var(--vscode-descriptionForeground); }
   .dot.off, .dot.gone { border: 1.5px solid var(--vscode-descriptionForeground); opacity: .5; }
-  .st.busy { color: var(--run); } .st.waiting { color: var(--bad); }
+  .st.busy { color: var(--ok); } .st.waiting { color: var(--info); }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .dot.busy, .mk.doing { animation: none; } }
   .a { color: var(--vscode-gitDecoration-addedResourceForeground, var(--ok)); }
   .r { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--bad)); }
   .unc { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--run)); cursor: help; }
   .item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; margin: 4px 0; }
-  .item.doing { border-color: color-mix(in srgb, var(--run) 55%, transparent); }
+  .item.doing { border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
   .item.wait, .item.blocked { border-color: color-mix(in srgb, var(--run) 75%, transparent); border-style: dashed; }
   .item.failed { border-color: color-mix(in srgb, var(--bad) 70%, transparent); }
   .item .ttl { font-weight: 600; overflow-wrap: anywhere; }
@@ -2760,7 +2761,7 @@ function boardHtml(webview) {
   details.more > summary { cursor: pointer; color: var(--vscode-descriptionForeground); font-size: 12.5px; padding: 4px 2px; }
   /* 일꾼 레인: 왼쪽 띠 색은 그 일꾼 세션의 상태(보드 점과 같은 색) */
   .lane { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; overflow: hidden; }
-  .lane.st-busy { --band: var(--run); } .lane.st-waiting { --band: var(--bad); } .lane.st-done { --band: var(--ok); }
+  .lane.st-busy { --band: var(--ok); } .lane.st-waiting { --band: var(--info); } .lane.st-done { --band: var(--run); }
   .lane.st-idle, .lane.st-alive { --band: color-mix(in srgb, var(--vscode-descriptionForeground) 45%, transparent); }
   .lw { flex: 0 0 230px; box-sizing: border-box; min-width: 0; padding: 7px 10px 7px 14px; background: var(--panel); border-right: 1px solid var(--line); font-size: 12px; box-shadow: inset 4px 0 0 var(--band, transparent); }
   .lwn { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
@@ -3515,7 +3516,7 @@ function sessionsPayload() {
     lgBusy: L('Working'), lgWaiting: L('Waiting for you (approval or answer)'), lgDone: L('Just finished (less than 10 minutes ago)'), lgIdle: L('Idle'), lgOff: L('Off (no Claude process)'),
     lgA: L('Created in this session'), lgM: L('Modified in this session'), lgD: L('Not on disk anymore (deleted)'), lgQ: L('Guessed from shell commands (not certain)'),
     lgTab: L('Shown in a tab right now'),
-    handoff: L('Hand off'), handoffTip: L('Hand off to a new session: this session writes a handoff file, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.'),
+    handoff: L('Hand off'), handoffTip: L('Hand off to a new session: a copy of this conversation writes a handoff note, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.'),
     cold: L('cold'), coldTip: L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.'),
     lgGauge: L('Conversation growth since its first reply (yellow +50k, red +100k)'), lgCold: L('No reply for over an hour: the next reply re-sends the whole conversation'),
     thisFolder: L('This folder'), leadName: isKo() ? '대장' : 'Lead', leadTip: L('Lead of this group: takes the reports and gives the instructions'), roleFromBoard: L('Role from the team board (the lead changes it there)'), addToGroup: L('Put in a group'), removeFromGroup: L('Remove from group'), setRole: L('Set role'),
@@ -4335,10 +4336,10 @@ function findSessionLog(sid) {
   return null;
 }
 
-function runClaudeOnce(bin, args, cwd, input) {
+function runClaudeOnce(bin, args, cwd, input, timeoutMs = NEW_MODEL_TIMEOUT_MS) {
   return new Promise((resolve) => {
     const win = process.platform === 'win32';
-    const child = execFile(bin, args, { cwd, timeout: NEW_MODEL_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: win && !/\.exe$/i.test(bin), env: cleanClaudeEnv() },
+    const child = execFile(bin, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: win && !/\.exe$/i.test(bin), env: cleanClaudeEnv() },
       (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
     if (child.stdin) { child.stdin.on('error', () => { /* 일찍 끝난 프로그램 */ }); child.stdin.end(input); }
   });
@@ -4350,12 +4351,15 @@ function runClaudeOnce(bin, args, cwd, input) {
 // Claude Code는 worktree를 기본(worktree.baseRef "fresh")으로 원격 기본 브랜치(origin/HEAD)에서 만든다. 그 브랜치가 오래 멈춘 저장소에서는
 // 일꾼이 옛 판에서 시작한다. Watchtower 일꾼은 대장 폴더의 지금 커밋에서 시작하게 이 호출에만 "head"를 준다(사용자 설정은 건드리지 않는다).
 // 설정은 파일로 넘긴다: Windows에서 셸로 부를 때 JSON 글자가 깨지지 않게(2.1.347에서 --settings 파일로 동작 확인)
-function worktreeFromHeadArgs(shell) {
+function worktreeFromHeadArgs(shell) { return settingsFileArgs('worktree-from-head.json', { worktree: { baseRef: 'head' } }, shell); }
+
+// 이 호출에만 쓰는 Claude Code 설정을 확장 저장소의 파일로 써서 --settings 인자로 돌려준다(못 쓰면 빈 인자)
+function settingsFileArgs(name, settings, shell) {
   if (!ctx || !ctx.globalStorageUri) return [];
-  const file = path.join(ctx.globalStorageUri.fsPath, 'worktree-from-head.json');
+  const file = path.join(ctx.globalStorageUri.fsPath, name);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ worktree: { baseRef: 'head' } }));
+    fs.writeFileSync(file, JSON.stringify(settings));
   } catch { return []; }
   // 셸로 부를 때는 인자를 이어 붙이기만 하므로 빈칸이 있는 경로(사용자 이름 등)는 따옴표로 감싼다
   return ['--settings', shell && /\s/.test(file) ? `"${file}"` : file];
@@ -4416,17 +4420,30 @@ async function newClaudeSessionWithModel() {
 }
 
 // ---------- 새 세션으로 넘기기 ----------
-// 커진 대화는 답마다 그 크기를 다시 읽는다. 옛 세션이 인계 파일을 쓰면 같은 모델로 새 세션을 만들어 그 글을 첫 질문에 넣는다.
-// 이 확장은 AI에게 글을 보내지 않는다: 인계를 부탁하는 글은 클립보드에 넣고 사용자가 옛 세션에 붙여 보낸다
+// 커진 대화는 답마다 그 크기를 다시 읽는다. 옛 대화의 복제본이 인계 글을 쓰면 같은 모델로 새 세션을 만들어 그 글을 첫 질문에 넣는다.
+// 복제본: claude -p --resume <옛 세션> --fork-session --no-session-persistence. 옛 기록 파일은 그대로이고 복제본은 저장되지 않는다
+// (2.1.347에서 확인). 같은 모델·같은 도구로 돌려 옛 세션의 프롬프트 캐시를 탄다(12-16 실측: 121k 읽기·2k 쓰기, 10초).
+// 복제가 실패하면 예전처럼 인계를 부탁하는 글을 클립보드에 넣고, 사용자가 옛 세션에 붙여 보낸다
 const HANDOFF_WAIT_MS = 30 * 60e3;
+const HANDOFF_FORK_TIMEOUT_MS = 10 * 60e3; // 큰 대화의 인계 글을 쓰는 데 걸리는 시간 상한
+const handoffForks = new Set(); // 복제본이 인계 글을 쓰는 중인 옛 세션
 const HANDOFF_POLL_MS = 2000;
 const HANDOFF_NOTE_MAX = 60000; // 첫 질문에 넣을 인계 글 상한(글자). 넘으면 파일 경로만 넣는다
 const handoffNoteDir = () => path.join(HOME, '.claude', 'session-watchtower', 'handoff');
 const handoffWaits = new Map(); // 옛 세션 ID → 기다리기 멈추기
 
-function handoffRequest(s, note) {
+// fork: 복제본에게 보내는 글(답 전체가 인계 글이 된다). 아니면 사용자가 옛 세션에 붙여 보내는 글(Write로 파일에 쓴다)
+function handoffRequest(s, note, fork) {
   const k = (x) => Math.round(x / 1000) + 'k';
   const size = s.context && s.context.used > 0 ? (isKo() ? `지금 약 ${k(s.context.used)}` : `about ${k(s.context.used)} now`) : '';
+  // 복제본은 원래 세션이 아직 열려 있는 것을 보고 일을 이어 가거나 "원래 탭에서 하라"고 답하기도 해서(12-16 시험) 복제본이라는 것과 할 일을 먼저 말한다
+  if (fork) {
+    return [`[Session Watchtower handoff] You are a temporary copy of this conversation, made by the Session Watchtower extension only to write a handoff note. The original session is still open; that is expected. This conversation has grown${size ? ` (${size})` : ''}, so the work moves to a new session that starts from your note.`, '',
+      '- Do not use any tools and do not continue the work. Your whole reply is saved as the handoff note, so reply with the note only (Markdown), in the language the user writes in.',
+      '- Include:', '  1. Goal: what this session was doing and when it is done', "  2. The user's decisions: approvals and decisions word for word, with when they were said",
+      '  3. Done: commits, changed files, what was checked', '  4. Left to do: in the order to do it', '  5. Watch out: running tasks, locks, things you were told not to do', '  6. Read first: paths and why',
+      `- Write the gist, not a copy of the conversation. For details the new session reads this conversation's log: \`${s.file}\`.`].join('\n');
+  }
   if (isKo()) {
     return [`[새 세션으로 넘기기] 이 대화가 커져서${size ? `(${size})` : ''} 새 세션으로 넘기려고 합니다. 새 세션은 아래 인계 파일을 보고 이어서 일하니, 지금까지의 일을 정리해 주세요.`, '',
       `- 쓸 곳: \`${note}\` (Write 도구로 한 번에 쓰고, 다른 일은 시작하지 마세요)`,
@@ -4469,6 +4486,19 @@ async function startHandoff(sid) {
     fs.chmodSync(dir, 0o700);
   } catch (e) { return vscode.window.showWarningMessage(L('Could not prepare the handoff folder: {0}', String((e && e.message) || e))); }
   if (handoffWaits.has(sid)) handoffWaits.get(sid)();
+  if (handoffForks.has(sid)) return vscode.window.showInformationMessage(L('The handoff note of "{0}" is already being written.', s.title));
+  handoffForks.add(sid);
+  let got;
+  try {
+    got = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Writing the handoff note for "{0}"…', s.title) }, () => forkHandoffNote(s));
+    if (got.note) fs.writeFileSync(note, got.note + '\n', { mode: 0o600 });
+  } catch (e) {
+    got = { error: String((e && e.message) || e) };
+  } finally { handoffForks.delete(sid); }
+  if (got.note) return finishHandoff(s, note);
+  const copy = L('Copy the request instead');
+  const pick = await vscode.window.showWarningMessage(L('Could not write the handoff note by itself: {0}', got.error), copy);
+  if (pick !== copy) return undefined;
   const since = Date.now() - 1000;
   await vscode.env.clipboard.writeText(handoffRequest(s, note));
   await openClaudeSession(sid);
@@ -4496,13 +4526,35 @@ async function startHandoff(sid) {
   return undefined;
 }
 
+// 옛 대화의 복제본에게 인계 글을 받는다. { note } 또는 { error: 사람이 읽을 이유 }
+async function forkHandoffNote(s) {
+  const bin = claudeBin();
+  const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
+  // 도구 목록을 바꾸면 캐시가 깨지므로 그대로 두고, plan 모드로 읽기만 허락한다. 훅은 끈다(세션 시작·끝 훅이 일이나 글을 보태지 않게)
+  const args = ['-p', '--resume', s.sid, '--fork-session', '--no-session-persistence', '--model', handoffModel(s), '--permission-mode', 'plan',
+    ...settingsFileArgs('handoff-no-hooks.json', { disableAllHooks: true }, shell), '--output-format', 'json'];
+  const r = await runClaudeOnce(bin, args, s.cwd || mcpFolder(), handoffRequest(s, '', true), HANDOFF_FORK_TIMEOUT_MS);
+  let out = null;
+  try { out = JSON.parse(r.stdout.trim()); } catch { try { out = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* 아래에서 알린다 */ } }
+  if (out && !out.is_error && typeof out.result === 'string' && out.result.trim()) return { note: out.result.trim() };
+  const why = r.err && r.err.code === 'ENOENT' ? L('Could not find the Claude Code program. Install the Claude Code extension, or put "claude" on PATH.')
+    : r.err && r.err.killed ? L('Claude Code did not answer within {0} seconds.', HANDOFF_FORK_TIMEOUT_MS / 1000)
+      : (out && out.result) || (r.stderr || r.stdout).trim().split('\n').filter(Boolean).slice(-1)[0] || L('no reply');
+  return { error: String(why).slice(0, 300) };
+}
+
+// 옛 세션의 모델(같은 모델이어야 캐시를 타고 일하는 방식도 같다). 모르면 opus
+function handoffModel(s) {
+  const m = String((s.context && s.context.model) || '');
+  return MODEL_ID_RE.test(m) ? m : 'opus';
+}
+
 async function finishHandoff(old, noteFile) {
   let note = '';
   try { note = fs.readFileSync(noteFile, 'utf8').trim(); } catch { /* 아래에서 알린다 */ }
   if (!note) return vscode.window.showWarningMessage(L('The handoff file {0} is empty or unreadable.', noteFile));
   const s = sessionBySid(old.sid) || old;
-  const m = String((s.context && s.context.model) || '');
-  const model = MODEL_ID_RE.test(m) ? m : 'opus';
+  const model = handoffModel(s);
   const title = sameBoardTitle(s.title) + L(' (continued)');
   const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting the new session for "{0}"…', s.title) },
     () => createModelSession(model, title, s.cwd || mcpFolder(), '', handoffSetupPrompt(s, note, noteFile)));
