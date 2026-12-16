@@ -38,7 +38,7 @@ if [ "$SCENE" = groups ] || [ "$SCENE" = roles ] || [ "$SCENE" = fold ] || [ "$S
     fs.writeFileSync(out, JSON.stringify({ groups: [{ id: "gdemo", name: "Release crew", memo, lead: d.sids["Refactor auth middleware"], members, at: Date.now(), ...(process.env.SHOT_ORCH ? { orch: true } : {}) }] }));
   ' "$RUN/home/demo.json" "$GS/session-groups.json" "$RUN/home/board.md"
   # SHOT_ORCH=1: a lead ledger for the board's worker lanes (three open workers, a closed one done today, one done yesterday)
-  [ -n "$SHOT_ORCH" ] && node -e '
+  [ -n "${SHOT_ORCH:-}" ] && node -e '
     const fs = require("fs"); const path = require("path"); const [demoFile, home] = process.argv.slice(1); const d = JSON.parse(fs.readFileSync(demoFile, "utf8"));
     const now = Date.now(); const M = 60000; const lead = d.sids["Refactor auth middleware"];
     const w = (t, role, model) => ({ sid: d.sids[t], name: t, title: t, role, model, cwd: d.web, openedAt: now - 90 * M, closedAt: 0 });
