@@ -107,6 +107,13 @@ test('넘기기를 막는 경우: Codex·작업 중·worktree·대장이 연 일
   assert.strictEqual(T.handoffBlock(s, { lead: OLD, members: { [OLD]: { role: '' } } }, none), '', '스위치가 꺼진 그룹의 대장은 된다');
 });
 
+test('넘기기 전에 묻는 경우: 승인·답을 기다리는 세션(옛 세션이 답을 받으면 이어서 일한다)', () => {
+  const s = { sid: OLD, title: 't', alive: true, status: 'idle' };
+  assert.strictEqual(T.handoffAsk(s), '');
+  assert.match(T.handoffAsk({ ...s, status: 'waiting', waitingFor: 'permission prompt' }), /waiting for your approval or answer/);
+  assert.match(T.handoffAsk({ ...s, status: 'waiting', waitingFor: 'input needed' }), /waiting for your approval or answer/);
+});
+
 test('줄에 크기 막대·식음·넘기기 단추 정보가 실린다', async () => {
   const r = await waitFor(() => rowOf(OLD), '옛 세션 줄');
   assert.strictEqual(r.ctx.level, 'hi');

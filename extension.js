@@ -3454,6 +3454,12 @@ function handoffBlock(s, g, workers) {
   return '';
 }
 
+// 넘기기 전에 물을 것: 승인·답을 기다리는 세션은 사용자가 답하면 옛 세션이 이어서 일해 새 세션과 같은 일을 하게 된다
+function handoffAsk(s) {
+  if (s && s.status === 'waiting') return L('"{0}" is waiting for your approval or answer. If you answer it after handing off, the old session goes on working alongside the new one. Hand off only if you will leave the old one unanswered.', s.title);
+  return '';
+}
+
 // 대화 크기(상태 표시줄의 대화 크기 항목): 마지막 응답에 들어간 토큰 ÷ 자동 압축 기준(Claude는 settings의 autoCompactWindow, Codex는 모델 문맥 창)
 // 색은 첫 답보다 커진 만큼으로 +5만 미만 초록 · +10만 미만 노랑 · 그 이상 빨강(위 GROW_MID·orch.GROW_LARGE).
 // 첫 답을 모르면(Codex·아직 첫 답 전) 자동 압축 기준의 50% 미만 초록 · 80% 미만 노랑 · 그 이상 빨강
@@ -4471,6 +4477,8 @@ async function startHandoff(sid) {
   const why = handoffBlock(s, groupOfSession(sid), openWorkerSids());
   if (why) return vscode.window.showWarningMessage(why);
   if (!s.file) return vscode.window.showWarningMessage(L('Could not find the conversation log of "{0}".', s.title));
+  const ask = handoffAsk(s);
+  if (ask && (await vscode.window.showWarningMessage(ask, { modal: true }, L('Hand off anyway'))) !== L('Hand off anyway')) return undefined;
   // 돌고 있을지 모르는 백그라운드 작업: 새 세션은 그 작업도 끝 알림도 받지 못한다
   let bg = [];
   try { bg = runningBackground(s.file); } catch { /* 못 읽으면 없는 것으로 */ }
@@ -6653,4 +6661,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { contextGauge, coldOf, handoffBlock, sameBoardTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

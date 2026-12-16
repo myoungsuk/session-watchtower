@@ -600,6 +600,7 @@
   "No reply for over an hour: the next reply re-sends the whole conversation": "1시간 넘게 답 없음: 다음 답이 대화 전체를 다시 보냄",
   "Could not find the conversation log of \"{0}\".": "\"{0}\"의 대화 기록을 찾지 못했습니다.",
   "Hand off anyway": "그래도 넘기기",
+  "\"{0}\" is waiting for your approval or answer. If you answer it after handing off, the old session goes on working alongside the new one. Hand off only if you will leave the old one unanswered.": "\"{0}\"이(가) 승인이나 답을 기다리는 중입니다. 넘긴 뒤에 그 세션에 답하면 옛 세션도 새 세션과 함께 계속 일합니다. 옛 세션에 답하지 않고 둘 때만 넘겨 주세요.",
   "\"{0}\" may still have background work running: {1}. The new session will not see it or its result.": "\"{0}\"에 아직 돌고 있을지 모르는 백그라운드 작업이 있습니다: {1}. 새 세션은 그 작업도 결과도 보지 못합니다.",
   "Could not prepare the handoff folder: {0}": "인계 폴더를 만들지 못했습니다: {0}",
   "Copied a handoff request. Paste it into \"{0}\" and send it; when the handoff file is written, the new session starts by itself (waiting up to 30 minutes).": "인계 요청 글을 복사했습니다. \"{0}\"에 붙여 넣어 보내 주세요. 인계 파일이 생기면 새 세션이 저절로 시작합니다(30분까지 기다림).",

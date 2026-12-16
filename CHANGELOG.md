@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.1
+
+- *Hand off* asks first when the session is waiting for your approval or answer: if you answer it after handing off, the old session goes on working next to the new one. (A working session was already refused.)
+
 ## 0.62.0
 
 - **Hand off in one press.** *Hand off* no longer asks you to paste a request. It runs a copy of the conversation in the background (`claude -p --resume <session> --fork-session --no-session-persistence`, same model, plan mode, hooks off), saves the copy's reply as the handoff note, and starts the new session. The copy is not saved, the old log is untouched, and with the same model and tools it reuses the old session's prompt cache (a 121k conversation: 121k read from cache, 2k written, 10 seconds). If the copy fails, you can still copy the request and paste it as before.
