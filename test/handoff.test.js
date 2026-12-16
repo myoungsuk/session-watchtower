@@ -124,6 +124,32 @@ test('줄에 크기 막대·식음·넘기기 단추 정보가 실린다', async
   assert.match(r.gauge.text, /^\d+k · \+\d+k since start$/, '막대 글: ' + r.gauge.text);
 });
 
+test('오케스트레이션이 켜진 그룹의 대장·대장이 연 일꾼 줄에는 넘기기 단추가 없고 까닭은 툴팁에', async () => {
+  const before = fs.readFileSync(groupsFile(), 'utf8');
+  const d = JSON.parse(before);
+  d.groups[0].orch = true;
+  fs.writeFileSync(groupsFile(), JSON.stringify(d));
+  try {
+    const r = await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === false && x; }, '단추가 빠진 대장 줄');
+    assert.ok(r.gauge, '막대는 그대로');
+    assert.match(r.tip, /orchestration on/);
+  } finally { fs.writeFileSync(groupsFile(), before); }
+  await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === true; }, '스위치를 끄면 단추가 돌아온다');
+  // 다른 대장이 연 일꾼으로 적힌 세션
+  const LEAD2 = 'cccccccc-1111-4222-8333-444444444444';
+  const ledgers = path.join(home, '.claude', 'session-watchtower', 'orch', 'ledgers');
+  fs.mkdirSync(ledgers, { recursive: true });
+  const lf = path.join(ledgers, LEAD2 + '.json');
+  fs.writeFileSync(lf, JSON.stringify({ v: 1, leader: LEAD2, workers: [{ sid: OLD, name: '일꾼' }], tasks: [] }));
+  web.send({ type: 'ready' }); // 장부만 바뀌면 다시 그리지 않는다(실제로는 일꾼 줄이 늘 바뀌어 곧 다시 그린다)
+  try {
+    const r = await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === false && x; }, '단추가 빠진 일꾼 줄');
+    assert.match(r.tip, /wt-orch/);
+  } finally { fs.rmSync(lf, { force: true }); }
+  web.send({ type: 'ready' });
+  await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === true; }, '장부에서 빠지면 단추가 돌아온다');
+});
+
 test('넘기기: 복제본이 쓴 인계 글 → 같은 모델 새 세션, 그룹 자리와 대장 지위를 옮긴다(붙여 넣기 없음)', async () => {
   stub.calls.length = 0;
   stub.state.clipboard = '';

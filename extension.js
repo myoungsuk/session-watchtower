@@ -3407,13 +3407,16 @@ function sessionRow(s, tabs, team) {
   const cold = coldOf(s, ctx);
   // 줄 막대: 넘길 만큼 커졌거나(노랑·빨강) 식은 세션만. 칸 끝은 첫 답보다 +150k(눈금 +50k·+100k), 첫 답을 모르면 자동 압축 기준의 %
   const gauge = s.alive && ctx && !ctx.compacted && !ctx.estimated && (ctx.level !== 'lo' || cold) ? gaugeBar(ctx) : null;
+  const handoffWanted = !codex && !!s.alive && canOpen && !s.worktree && !!ctx && !ctx.compacted && !ctx.estimated && (ctx.level === 'hi' || cold);
+  // 오케스트레이션 대장·대장이 연 일꾼은 눌러도 막히므로 단추를 빼고 까닭을 툴팁에 둔다(작업 중은 금방 바뀌어 단추를 두고 누를 때 막는다)
+  const orchWhy = handoffWanted ? handoffBlock({ ...s, status: 'idle' }, groupOfSession(s.sid), openWorkerSids()) : '';
   return {
     team: team ? team.id : '', role, roleFromBoard, lead,
-    sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + (cold ? '\n' + L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.') : '') + (s.tokens ? '\n' + tokensTip(s.tokens) : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
+    sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + (cold ? '\n' + L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.') : '') + (s.tokens ? '\n' + tokensTip(s.tokens) : '') + (orchWhy ? '\n' + orchWhy : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
     files: m ? m.files.length : 0, add, del, now: [subText(s, st), nowText(s, st)].filter(Boolean).join(' · '), folder: inWorkspace(s) ? '' : s.project || '', worktree: s.worktree || '',
     overlap: m ? m.files.filter((f) => f.overlap).length : 0,
     ctx, cold, gauge,
-    handoff: !codex && !!s.alive && canOpen && !s.worktree && !!ctx && !ctx.compacted && !ctx.estimated && (ctx.level === 'hi' || cold),
+    handoff: handoffWanted && !orchWhy,
   };
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.2
+
+- No *Hand off* button on a leader whose group has orchestration on, or on a worker a leader opened: those were refused when pressed anyway. The bar stays, and the row's tooltip says why (turn orchestration off first; the leader hands workers off with `wt-orch`).
+
 ## 0.62.1
 
 - *Hand off* asks first when the session is waiting for your approval or answer: if you answer it after handing off, the old session goes on working next to the new one. (A working session was already refused.)
