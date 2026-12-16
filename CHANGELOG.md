@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.61.1
+
+- The green strip of a working row pulses slowly, so a working session still shows motion without the old spinning dot (no motion when the system asks for reduced motion).
+
 ## 0.61.0
 
 - **State strip instead of a dot.** Each row in the Sessions view shows its state as a 3px strip on its left edge: green working, blue waiting, orange just finished, grey idle, none when off. The spinning dot is gone; a working row still has its green *what it is doing* line.

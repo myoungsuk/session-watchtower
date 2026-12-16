@@ -3732,6 +3732,10 @@ function sessionsHtml(webview) {
   .st-busy { --band: var(--vscode-charts-green); } .st-waiting { --band: var(--vscode-charts-blue); } .st-done { --band: var(--vscode-charts-orange); }
   .st-idle, .st-alive { --band: color-mix(in srgb, var(--vscode-descriptionForeground) 45%, transparent); }
   .band { display: inline-block; width: 3px; height: 14px; border-radius: 1px; background: var(--band, transparent); }
+  /* 작업 중 띠는 천천히 깜빡인다: 점을 빼며 사라진 "지금 움직이는 중" 신호를 되살린다(0.61.1) */
+  @keyframes bandPulse { 50% { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--vscode-charts-green) 25%, transparent); } }
+  .row.st-busy, .band.st-busy { animation: bandPulse 1.6s ease-in-out infinite; }
+  .band.st-busy { box-shadow: inset 3px 0 0 var(--vscode-charts-green); background: transparent; }
   .band.st-off { width: 2px; border: 1px dashed var(--vscode-descriptionForeground); opacity: 0.6; }
   /* 탭으로 열린 줄은 배경으로 보이고, 왼쪽 선은 상태 띠가 있으면 그 색을 쓴다 */
   .row.tab, .tabkey { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 3px 0 0 var(--band, color-mix(in srgb, var(--vscode-foreground) 65%, transparent)); }
@@ -3832,7 +3836,7 @@ function sessionsHtml(webview) {
   .deep { display: block; width: 100%; box-sizing: border-box; margin: 4px 0 0; padding: 3px 8px; border: 0; border-radius: 3px; background: none; color: var(--vscode-textLink-foreground); font: inherit; font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .deep:hover, .deep:focus { background: var(--vscode-list-hoverBackground); outline: none; }
   .deep[hidden] { display: none; } /* display: block이 hidden 속성을 이기므로 따로 숨긴다(칸을 비워도 옛 글자로 남던 문제) */
-  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } .row.st-busy, .band.st-busy { animation: none; } }
 </style></head>
 <body>
 <div class="bar" id="topBar">

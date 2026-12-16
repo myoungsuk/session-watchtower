@@ -66,7 +66,7 @@ One row per session, newest conversation first, in the same colors as Claude Cod
 
 | Strip | State | Meaning |
 |---|---|---|
-| green | Working | The session is running a tool or thinking. |
+| green, pulsing | Working | The session is running a tool or thinking. |
 | blue | Waiting | It stopped and needs your approval or your answer. |
 | orange | Just finished | Its last conversation ended less than 10 minutes ago. |
 | grey | Idle | The session is open but not doing anything. |
