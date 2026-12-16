@@ -2779,6 +2779,7 @@ function boardHtml(webview) {
   .gtext.mid { color: var(--vscode-charts-yellow); } .gtext.hi { color: var(--vscode-charts-red); }
   .oldtasks > summary { cursor: pointer; margin: 6px 0 2px; color: var(--vscode-descriptionForeground); font-size: 12px; }
   .hf { cursor: pointer; font-family: var(--vscode-editor-font-family); font-size: 12px; color: var(--vscode-textLink-foreground); white-space: nowrap; }
+  .lw .hf { white-space: normal; overflow-wrap: anywhere; } /* 일꾼 칸은 230px라 긴 인계 파일 이름이 옆 일감 칸으로 넘친다 → 줄을 바꾼다 */
   .hf:hover { text-decoration: underline; }
   .warnbox { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 9%, transparent); }
   .warnbox code, .paths code { font-size: 12px; }

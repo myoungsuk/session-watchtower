@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.3
+
+- A long handoff file name in a board worker lane wraps inside the lane instead of running over the task cards next to it.
+
 ## 0.62.2
 
 - No *Hand off* button on a leader whose group has orchestration on, or on a worker a leader opened: those were refused when pressed anyway. The bar stays, and the row's tooltip says why (turn orchestration off first; the leader hands workers off with `wt-orch`).
