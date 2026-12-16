@@ -718,6 +718,20 @@ test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보�
   }
   const chip = p.ledger.workers.find((x) => x.sid === w.sid);
   assert.ok(chip && chip.big && /^190k \/ \d+k$/.test(chip.size), '보드 일꾼 칸에 크기와 경고: ' + JSON.stringify(chip));
+  // 보드 일꾼 칸과 그 일꾼의 할 일 카드에 그 일꾼이 쓴 토큰(20012 + 190012 = 210k)
+  let tp;
+  for (let i = 0; i < 40; i++) {
+    tp = await ext._test.boardPayload('gtest');
+    const c = tp.ledger.workers.find((x) => x.sid === w.sid);
+    if (c && c.tok === '토큰 210k') break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  const tchip = tp.ledger.workers.find((x) => x.sid === w.sid);
+  assert.strictEqual(tchip.tok, '토큰 210k', '보드 일꾼 칸에 토큰: ' + JSON.stringify(tchip));
+  assert.match(tchip.tokTip, /210k/);
+  const tcard = tp.ledger.tasks.find((t) => t.title === '크기 보기');
+  assert.strictEqual(tcard.tok, '토큰 210k', '그 일꾼의 할 일 카드에도 토큰: ' + JSON.stringify(tcard));
+  assert.doesNotMatch(tcard.tokTip, /일 \d+개/, '일 하나뿐이면 여러 일 합계라는 말이 없다');
   assert.strictEqual((await run(['close', '크기 일꾼', '--no-handoff'], LEADER)).code, 0);
 });
 

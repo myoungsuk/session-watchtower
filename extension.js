@@ -2144,20 +2144,31 @@ async function boardPayload(id) {
     const short = (f) => (f ? shortPath(f) : '');
     // 사용자가 일꾼 세션 이름을 바꿔도 장부에는 연 때 이름이 남는다: 보드에는 지금 이름을 쓴다(구성원 카드·거르기 칩과 같게)
     const nameNow = (sid, fallback) => { const s = byId.get(sid); return (s && s.title) || fallback; };
+    // 일꾼이 쓴 토큰(하위 에이전트 포함, 닫혀서 목록에 없는 일꾼도): 일 하나에 든 값을 보드에서 바로 보게
+    const tokOf = (sid) => { const s = byId.get(sid); const t = (s && s.tokens) || extraTokens[sid]; return t && t.input + t.cacheWrite + t.cacheRead + t.output > 0 ? t : null; };
+    const tokText = (t) => (t ? L('{0} tokens', tokNum(t.input + t.cacheWrite + t.cacheRead + t.output)) : '');
     ledger = {
       // 닫힌 일꾼은 칩에서 뺀다: 그 일꾼의 결과·인계 파일은 아래 할 일 카드에 남아 있다
       workers: d.workers.filter((w) => !w.pending && !w.closedAt).reverse().map((w) => {
         const s = byId.get(w.sid);
         const z = s && s.alive ? contextGauge(s.context) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
         const zz = z ? orch.convSize(w.sid, (live.get(w.sid) || {}).cwd, HOME) : null; // 첫 답보다 10만 넘게 커졌는지(대장의 Large 줄과 같은 기준)
-        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+        const t = tokOf(w.sid);
+        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', tok: tokText(t), tokTip: t ? tokensTip(t) : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
     };
     // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)
     const today0 = new Date(); today0.setHours(0, 0, 0, 0);
     // 보고 없이 멈춘 일(하는 중인데 일꾼이 10분 넘게 쉬거나 세션이 안 돎)에는 경고를 붙인다
     const stalls = new Map(orch.stalledTasks(d, live).map((x) => [x.t.n, x.why === 'gone' ? L('Its session is not running and it has not reported.') : L('Idle for {0} min without a report.', x.min)]));
-    const card = (t) => ({ n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (t.noReport ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
+    // 할 일 카드에는 맡은 일꾼의 토큰을 붙인다(일꾼은 보통 일 하나만 한다. 여러 개면 합계라고 알린다)
+    const cardTok = (sid) => {
+      const t = sid ? tokOf(sid) : null;
+      if (!t) return { tok: '', tokTip: '' };
+      const n = d.tasks.filter((x) => x.worker === sid).length;
+      return { tok: tokText(t), tokTip: tokensTip(t) + (n > 1 ? '\n' + L('This worker did {0} tasks; the tokens are for all of them.', n) : '') };
+    };
+    const card = (t) => ({ ...cardTok(t.worker), n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (t.noReport ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
     const past = (t) => (t.status === 'done' || t.status === 'failed') && !((t.checked || 0) >= today0.getTime());
     ledger.tasks = d.tasks.filter((t) => !past(t)).reverse().map(card);
     ledger.old = d.tasks.filter(past).slice(-20).reverse().map(card);
@@ -2980,12 +2991,12 @@ function boardHtml(webview) {
         const item = (t) => '<div class="item ' + esc(t.status) + '">' + mk(t.status) + '<div style="min-width:0"><div class="ttl">' + esc(t.title) + whoChip(t.who) + '</div>'
           + (t.stall ? '<div class="sub stall">⚠ ' + esc(t.stall) + '</div>' : '')
           + (t.result || t.handoff ? '<div class="sub">' + esc(t.result) + (t.handoff ? (t.result ? ' · ' : '') + esc(S.handoff) + ' ' + hf(t.handoff, t.handoffShown) : '') + '</div>' : '')
-          + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + '</span></div>';
+          + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + (t.tok ? ' · <span title="' + esc(t.tokTip) + '">' + esc(t.tok) + '</span>' : '') + '</span></div>';
         const wks = L0.workers.filter((w) => whoOk(w.name));
         if (wks.length) h += '<div class="wlist">' + wks.map((w) => '<span class="wk">'
           + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : '<b>' + esc(w.name) + '</b>')
           + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '<span class="muted">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + '</span>'
-          + (w.size ? '<span class="' + (w.big ? 'wsize big' : 'wsize muted') + '" title="' + esc(w.sizeTip) + '">' + (w.big ? '⚠ ' : '') + esc(w.size) + '</span>' : '') + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
+          + (w.size ? '<span class="' + (w.big ? 'wsize big' : 'wsize muted') + '" title="' + esc(w.sizeTip) + '">' + (w.big ? '⚠ ' : '') + esc(w.size) + '</span>' : '') + (w.tok ? '<span class="wsize muted" title="' + esc(w.tokTip) + '">' + esc(w.tok) + '</span>' : '') + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
         else if (!L0.workers.length) h += '<div class="muted">' + esc(S.noOpenWorkers) + '</div>';
         for (const t of L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who))) h += item(t);
         const olds = L0.old.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who));

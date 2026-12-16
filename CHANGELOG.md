@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.2
+
+- Board: each open worker and each task card under *Workers and tasks* shows the tokens that worker used (subagents included, closed workers too; hover for the split). With one task per worker, the card shows what that task cost. A worker that took several tasks says so in the tooltip.
+
 ## 0.59.1
 
 - Orchestration: the *Large:* line for a worker now says to hand the rest of its task to a new worker once the step it is on is done (not only after the whole task). Measured on one group, workers already took one task each, but a single big task grew a worker from about 32k to 120k to 260k.
