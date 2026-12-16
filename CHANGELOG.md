@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.7
+
+- `orchestration.maxWorkers` now goes up to 4 (the default stays 3). More workers cost more plan usage, and the leader has more reports to read, so raise it only when the leader keeps up. `wt-orch list` shows the limit the extension last applied to that leader instead of the fixed 3.
+
 ## 0.62.6
 
 - Other warnings that answer something you just did also show as a dialog in the middle of the window: renaming a session, sharing a conversation, making a memo file, opening a file, starting a session, the lead wake-up hook, the phone board link, and the MCP switches. Warnings that come up on their own (two sessions changed the same file, a background task was cut, a session looks stuck, the deploy role moved) and errors from saving shared state stay in the corner, so they do not interrupt you while you work.

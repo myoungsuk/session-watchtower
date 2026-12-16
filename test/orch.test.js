@@ -1005,4 +1005,16 @@ test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명�
   assert.strictEqual(r.code, 1);
 });
 
+test('일꾼 상한: 기본 3, 설정으로 4까지(5를 적어도 4), list는 그 대장의 상한을 보인다(0.62.7)', async () => {
+  const L4 = 'dddddddd-1111-4222-8333-444444444444';
+  assert.strictEqual(orch.DEFAULT_WORKERS, 3);
+  assert.strictEqual(orch.MAX_WORKERS, 4);
+  for (let i = 1; i <= 4; i++) assert.strictEqual(orch.reserveWorker(L4, home, 'max4-' + i, '일꾼' + i, 4, ''), '', i + '번째는 열린다');
+  assert.match(orch.reserveWorker(L4, home, 'max4-5', '일꾼5', 5, ''), /already has 4 open workers/, '5를 적어도 4에서 막는다');
+  assert.match(orch.checkOpen({ leader: L4, model: 'opus', title: '일꾼5' }, home, undefined), /already has 3 open workers/, '설정이 없으면 3');
+  assert.strictEqual(orch.readLedger(L4, home).max, 4, '장부에 그 대장의 상한을 적는다');
+  const r = await run(['list'], L4);
+  assert.match(r.out, /Workers \(4\/4 open\)/);
+});
+
 test.after(() => { ext.deactivate(); });

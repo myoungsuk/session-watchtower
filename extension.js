@@ -4625,7 +4625,7 @@ let orchBusy = false;
 function orchCfg() {
   const c = vscode.workspace.getConfiguration('claudeSessionChanges');
   return {
-    maxWorkers: Math.max(1, Math.min(orch.MAX_WORKERS, Number(c.get('orchestration.maxWorkers', orch.MAX_WORKERS)) || orch.MAX_WORKERS)),
+    maxWorkers: Math.max(1, Math.min(orch.MAX_WORKERS, Number(c.get('orchestration.maxWorkers', orch.DEFAULT_WORKERS)) || orch.DEFAULT_WORKERS)),
     usageLimit: (() => { const v = Number(c.get('orchestration.usageLimitPercent', 0)); return isFinite(v) && v > 0 ? Math.min(100, v) : 0; })(), // 0 = 막지 않음(기본, 사용자 결정 12-15)
   };
 }

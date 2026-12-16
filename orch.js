@@ -12,7 +12,8 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-const MAX_WORKERS = 3;
+const MAX_WORKERS = 4; // 설정(orchestration.maxWorkers)이 고를 수 있는 가장 큰 값
+const DEFAULT_WORKERS = 3; // 설정이 없을 때
 const REQUEST_MS = 2 * 60 * 1000; // 확장이 이보다 오래된 요청은 버린다
 const WAIT_MS = 4 * 60 * 1000; // 명령이 확장의 답을 기다리는 시간(첫 답 받기 + 탭 열기)
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,7 +68,7 @@ function readLedger(leader, home) {
   try {
     const d = JSON.parse(fs.readFileSync(ledgerFile(leader, home), 'utf8'));
     if (!d || d.leader !== leader) return emptyLedger(leader);
-    return { v: 1, leader, leaderName: String(d.leaderName || ''), workers: Array.isArray(d.workers) ? d.workers : [], tasks: Array.isArray(d.tasks) ? d.tasks : [] };
+    return { v: 1, leader, leaderName: String(d.leaderName || ''), workers: Array.isArray(d.workers) ? d.workers : [], tasks: Array.isArray(d.tasks) ? d.tasks : [], ...(Number(d.max) > 0 ? { max: Number(d.max) } : {}) };
   } catch { return emptyLedger(leader); }
 }
 
@@ -357,7 +358,7 @@ function checkOpen(req, home, maxWorkers) {
   if (roleWhy) return roleWhy;
   if (ledgerOfWorker(req.leader, home)) return 'a worker session cannot open workers of its own';
   const d = readLedger(req.leader, home);
-  const max = Math.max(1, Math.min(MAX_WORKERS, Number(maxWorkers) || MAX_WORKERS));
+  const max = Math.max(1, Math.min(MAX_WORKERS, Number(maxWorkers) || DEFAULT_WORKERS));
   if (openWorkers(d).length >= max) return `this leader already has ${max} open workers; reuse one or close one first`;
   const t = oneLine(req.title, TITLE_MAX);
   if (openWorkers(d).some((w) => w.title === t)) return `a worker named "${t}" is already open; pick another title`;
@@ -366,11 +367,12 @@ function checkOpen(req, home, maxWorkers) {
 
 // 자리 잡기: 세지 않은 채 두 요청이 함께 들어와 한도를 넘지 않게, 잠근 장부에서 세고 바로 자리를 적는다. 막히면 이유를 돌려준다
 function reserveWorker(leader, home, id, title, maxWorkers, role) {
-  const max = Math.max(1, Math.min(MAX_WORKERS, Number(maxWorkers) || MAX_WORKERS));
+  const max = Math.max(1, Math.min(MAX_WORKERS, Number(maxWorkers) || DEFAULT_WORKERS));
   let why = '';
   updateLedger(leader, home, (d) => {
     // 10분 넘게 남은 자리(창이 꺼지는 등으로 끝을 못 본 것)는 버린다
     d.workers = d.workers.filter((w) => !(w.pending && Date.now() - w.openedAt > 10 * 60 * 1000));
+    d.max = max; // list가 이 대장의 상한을 보이게(CLI는 설정을 못 읽는다)
     if (openWorkers(d).length >= max) { why = `this leader already has ${max} open workers; reuse one or close one first`; return false; }
     if (openWorkers(d).some((w) => w.title === title)) { why = `a worker named "${title}" is already open; pick another title`; return false; }
     d.workers.push({ sid: 'pending:' + id, name: title, title, role: oneLine(role, ROLE_MAX), model: '', cwd: '', openedAt: Date.now(), closedAt: 0, pending: true });
@@ -527,7 +529,8 @@ How a leader should work:
   - Split the work. The point is to keep your own conversation short: every reply re-reads all of it,
     so work done in a fresh worker costs far less than the same work done here.
     Do yourself only fixes of a few tool calls. Give the rest to workers, even a big change that sits
-    in one file: write the design and the limits first, then hand it over. At most ${MAX_WORKERS} open workers.
+    in one file: write the design and the limits first, then hand it over. At most ${DEFAULT_WORKERS} open workers
+    unless the user allowed up to ${MAX_WORKERS}; list shows your limit.
   - Give each worker a role that says its job (--role "search", "review", "admin app"...). Roles change with the work:
     use "wt-orch role". Never a deploy or release role: deploying and promoting stay with you, with the user's approval.
   - Keep or close: a worker re-reads its whole conversation with every reply, so short conversations are cheaper.
@@ -760,7 +763,7 @@ async function main(argv, env, home, io) {
     const mine = live.get(me);
     const zme = convSize(me, mine && mine.cwd, home);
     if (zme) out(`Your conversation: ${sizeText(zme)}${zme.large ? ' — large: give work to workers; when a piece of work is finished and no worker is running, suggest /compact to the user' : ''}`);
-    out(`Workers (${open.length}/${MAX_WORKERS} open):`);
+    out(`Workers (${open.length}/${d.max || DEFAULT_WORKERS} open):`);
     if (!d.workers.length) out('  (none)');
     const was = (w) => (nameNow(live, w) !== w.name ? ` (opened as "${w.name}")` : '');
     const size = (w) => { const s = !w.closedAt && live.get(w.sid); const z = s ? convSize(w.sid, s.cwd, home) : null; return z ? ' · conversation ' + sizeText(z) : ''; };
@@ -816,7 +819,7 @@ async function main(argv, env, home, io) {
 }
 
 module.exports = {
-  MAX_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
+  MAX_WORKERS, DEFAULT_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
   ledgerOfWorker, liveSessions, stateText, stalledTasks, leaderAlerts, watchPid, wakeHookFor, WAKE_HOOK_RE, convSize, startSize, GROW_LARGE, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
