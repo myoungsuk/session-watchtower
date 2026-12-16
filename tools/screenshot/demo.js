@@ -20,6 +20,8 @@ const realEdit = (file, original, oldStr, newStr) => {
 };
 const sid = (n) => `d3300000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 let n = 0;
+// conversation size of a reply (first reply small, later ones bigger: the row gauge shows the growth)
+const sized = (r, tokens) => { r.message.usage = { input_tokens: 5, cache_creation_input_tokens: 2000, cache_read_input_tokens: tokens - 2500, output_tokens: 495 }; r.message.model = 'claude-opus-5-5'; return r; };
 const out = { web, sids: {}, logs: {}, pids: {}, files: {} };
 function session(cwd, title, recs, reg, mtimeAgo, firstPrompt) {
   const id = sid(++n);
@@ -144,9 +146,9 @@ session(web, 'Add payment webhooks', [
   rec.toolUse(web, now - 70000, 'w2', 'Bash', { command: 'rm -rf build/ && npm run build', description: 'rm -rf build/ && npm run build' }),
 ], { pid: pids[1], fields: { status: 'waiting', waitingFor: 'permission prompt', statusUpdatedAt: now - 65000 } }, 0, 'Add a webhook endpoint for payment events and verify the signature.');
 session(web, 'Fix flaky e2e tests', [
-  rec.toolUse(web, now - 9 * MIN, 'e1', 'Edit', { file_path: F.e2e1, old_string: 'a', new_string: 'b' }), rec.toolResult(now - 9 * MIN + 400, 'e1', edit(F.e2e1, 12, 21)),
+  sized(rec.toolUse(web, now - 9 * MIN, 'e1', 'Edit', { file_path: F.e2e1, old_string: 'a', new_string: 'b' }), 41000), rec.toolResult(now - 9 * MIN + 400, 'e1', edit(F.e2e1, 12, 21)),
   rec.toolUse(web, now - 7 * MIN, 'e2', 'Edit', { file_path: F.e2e2, old_string: 'a', new_string: 'b' }), rec.toolResult(now - 7 * MIN + 400, 'e2', edit(F.e2e2, 6, 8)),
-  rec.toolUse(web, now - 3 * MIN, 'e3', 'Edit', { file_path: F.e2e3, old_string: 'a', new_string: 'b' }), rec.toolResult(now - 3 * MIN + 400, 'e3', edit(F.e2e3, 3, 1)),
+  sized(rec.toolUse(web, now - 3 * MIN, 'e3', 'Edit', { file_path: F.e2e3, old_string: 'a', new_string: 'b' }), 168000), rec.toolResult(now - 3 * MIN + 400, 'e3', edit(F.e2e3, 3, 1)),
   rec.user(web, now - 2 * MIN - 20000, 'thanks'),
 ], { pid: pids[2], fields: { status: 'idle', statusUpdatedAt: now - 2 * MIN } }, 0, 'The checkout e2e test fails one run in five. Find out why and fix it.');
 // a working session that has not written anything for a while (the "may be stuck" warning)
@@ -155,8 +157,8 @@ session(web, 'Migrate date helpers', [
   rec.toolUse(web, now - 12 * MIN, 'g2', 'Bash', { command: 'npm run migrate:dates', description: 'npm run migrate:dates' }),
 ], { pid: pids[6], fields: { status: 'busy', statusUpdatedAt: now - 16 * MIN } }, 0, 'Move the date helpers to the new date library and update every caller.');
 session(web, 'Update API docs', [
-  rec.toolUse(web, now - 40 * MIN, 'd1', 'Edit', { file_path: F.doc1, old_string: 'a', new_string: 'b' }), rec.toolResult(now - 40 * MIN + 400, 'd1', edit(F.doc1, 9, 7)),
-  rec.toolUse(web, now - 30 * MIN, 'd2', 'Edit', { file_path: F.doc2, old_string: 'a', new_string: 'b' }), rec.toolResult(now - 30 * MIN + 400, 'd2', edit(F.doc2, 3, 2)),
+  sized(rec.toolUse(web, now - 40 * MIN, 'd1', 'Edit', { file_path: F.doc1, old_string: 'a', new_string: 'b' }), 38000), rec.toolResult(now - 40 * MIN + 400, 'd1', edit(F.doc1, 9, 7)),
+  sized(rec.toolUse(web, now - 30 * MIN, 'd2', 'Edit', { file_path: F.doc2, old_string: 'a', new_string: 'b' }), 104000), rec.toolResult(now - 30 * MIN + 400, 'd2', edit(F.doc2, 3, 2)),
   rec.user(web, now - 25 * MIN, 'ok'),
 ], { pid: pids[3], fields: { status: 'idle', statusUpdatedAt: now - 25 * MIN } }, 0, 'Bring docs/api.md up to date with the token refresh header.');
 session(web, 'Spike: response cache layer', [rec.user(web, now - 2 * HOUR, 'park this')], null, 2 * HOUR, 'Could a response cache in front of the token check make the API faster?');
@@ -177,7 +179,8 @@ session(mob, 'Offline sync for drafts', [
   rec.toolUse(mob, now - 30000, 'm3', 'Edit', { file_path: F.sync, old_string: 'a', new_string: 'b' }),
 ], { pid: pids[4], fields: { status: 'busy', statusUpdatedAt: now - 8 * MIN } }, 0, 'Queue draft edits while offline and sync them when the token is valid again.');
 session(mob, 'Crash on cold start', [
-  rec.toolUse(mob, now - 70 * MIN, 'k1', 'Edit', { file_path: F.crash, old_string: 'a', new_string: 'b' }), rec.toolResult(now - 70 * MIN + 400, 'k1', edit(F.crash, 9, 3)), rec.user(mob, now - 62 * MIN, 'ok'),
+  sized(rec.toolUse(mob, now - 75 * MIN, 'k0', 'Read', { file_path: F.crash }), 44000),
+  sized(rec.toolUse(mob, now - 70 * MIN, 'k1', 'Edit', { file_path: F.crash, old_string: 'a', new_string: 'b' }), 121000), rec.toolResult(now - 70 * MIN + 400, 'k1', edit(F.crash, 9, 3)), rec.user(mob, now - 62 * MIN, 'ok'),
 ], { pid: pids[5], fields: { status: 'idle', statusUpdatedAt: now - 60 * MIN } });
 session(mob, 'Bump Gradle plugin', [rec.user(mob, now - 3 * HOUR, 'later')], null, 3 * HOUR);
 // twelve old sessions for the Archived section

@@ -768,6 +768,52 @@ function lastContext(file, agent) {
   return value;
 }
 
+// 아직 끝 알림이 없는 백그라운드 작업(run_in_background·Monitor): 세션을 넘기거나 닫기 전에 끊길 작업을 알린다.
+// 누를 때 한 번만 부르므로 기록 전체를 줄 단위로 훑는다(후보 줄만 JSON으로 읽는다). 끝·실패·멈춤 알림(task-notification)이
+// 온 작업은 뺀다. 알림 없이 끝난 옛 작업(TaskStop 등)이 섞이지 않게 maxAgeMs(기본 12시간)보다 오래전에 시작한 것은 뺀다. [{ id, what, ts }]
+const K_BG = B('"run_in_background":true');
+const K_MONITOR = B('"name":"Monitor"');
+const K_NOTE_ID = B('<tool-use-id>');
+const K_NOTE_STATUS = B('<status>');
+function runningBackground(file, now, maxAgeMs) {
+  const until = (now || Date.now()) - (maxAgeMs || 12 * 3600e3);
+  const started = new Map();
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return []; }
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let rest = Buffer.alloc(0);
+    let pos = 0;
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (n <= 0) break;
+      pos += n;
+      const chunk = Buffer.concat([rest, buf.subarray(0, n)]);
+      let s = 0;
+      for (let e = chunk.indexOf(10, s); e >= 0; s = e + 1, e = chunk.indexOf(10, s)) {
+        const line = chunk.subarray(s, e);
+        const bg = line.indexOf(K_ASSISTANT) >= 0 && (line.indexOf(K_BG) >= 0 || line.indexOf(K_MONITOR) >= 0);
+        if (bg) {
+          let o = null;
+          try { o = JSON.parse(line.toString('utf8')); } catch { continue; }
+          if (!o || o.isSidechain) continue;
+          const ts = Date.parse(o.timestamp) || 0;
+          for (const x of (o.message && Array.isArray(o.message.content) ? o.message.content : [])) {
+            if (x && x.type === 'tool_use' && x.id && x.input && (x.input.run_in_background || x.name === 'Monitor')) started.set(x.id, { id: x.id, what: String(x.input.description || x.name || '').slice(0, 120), ts });
+          }
+        } else if (started.size && line.length < 50000 && line.indexOf(K_NOTE_ID) >= 0 && line.indexOf(K_NOTE_STATUS) >= 0) {
+          // 끝 알림은 기록 종류가 여러 가지다(user 글, 대기열 attachment, queue-operation). 줄 글자에서 바로 찾는다
+          const text = line.toString('utf8');
+          const re = /<tool-use-id>([^<]+)<\/tool-use-id>/g;
+          for (let m = re.exec(text); m; m = re.exec(text)) started.delete(m[1]);
+        }
+      }
+      rest = Buffer.from(chunk.subarray(s));
+    }
+  } catch { return []; } finally { fs.closeSync(fd); }
+  return [...started.values()].filter((t) => t.ts >= until);
+}
+
 // ---------- Claude Code 자동 압축 기준 ----------
 // 사용자마다 다르다. 공식 문서(code.claude.com/docs/en/model-config "Context window and auto-compaction", 11-26 확인)의 순서대로 찾는다.
 //  1. 환경 변수 CLAUDE_CODE_AUTO_COMPACT_WINDOW: 설정 파일 env 블록에 적힌 것만 본다(세션을 띄운 셸의 값은 이 확장이 알 수 없다)
@@ -905,7 +951,7 @@ function sessionContext(main, cwd) {
     return { used: v.used, window: w.window, source: w.source, file: w.file || null, assumed: false, codex: true };
   }
   const w = claudeCompactWindow(cwd, v.model, v.used);
-  return { used: v.used, window: w.window, source: w.source, file: w.file || null, assumed: w.assumed, model: v.model || '', compacted: v.compacted || null };
+  return { used: v.used, window: w.window, source: w.source, file: w.file || null, assumed: w.assumed, model: v.model || '', compacted: v.compacted || null, ts: v.ts || 0 };
 }
 
 // 읽은 구간에 제목이 없을 때만: 뒤에서 앞으로 가며 마지막 제목 기록을 찾는다
@@ -2663,4 +2709,4 @@ function scanOne(file, agent, sinceMs, seekMinBytes) {
   return st;
 }
 
-module.exports = { LIVE_MS, lastContext, claudeCompactWindow, codexCompactWindow, parseCodexIndex, codexNames, pathDirsIn, codexPatchText, looksReadOnly, createPromptIndex, createModel, shellTargets, stripHeredocBodies, hunkCounts, isScratch, readRegistry, parsePatch, attentionMarker, scanOne };
+module.exports = { LIVE_MS, lastContext, claudeCompactWindow, codexCompactWindow, parseCodexIndex, codexNames, pathDirsIn, codexPatchText, looksReadOnly, createPromptIndex, createModel, shellTargets, stripHeredocBodies, hunkCounts, isScratch, readRegistry, parsePatch, attentionMarker, scanOne, runningBackground };

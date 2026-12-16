@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.60.0
+
+- **Conversation colors now count growth since the first reply.** A new session already starts at about 40k to 110k (instructions, tools, memory), so a fixed 150k line said little. Green is under +50k past the session's own first reply, yellow from +50k, red from +100k (the leader's *Large:* line). Sessions whose first reply is unknown (Codex) keep the old 50% / 80% rule. The tooltip says how much every reply re-reads.
+- **Size bar on the session row.** Yellow and red rows show a small bar with the size and the growth, for example *168k (+127k)*.
+- **Cold tag.** A yellow or red session whose last reply is more than an hour old is marked *cold*: its prompt cache has expired, so the next reply re-sends the whole conversation at the cache-write price.
+- **Hand off to a new session.** Red and cold rows get a *Hand off* button: it copies a request for a handoff file and opens the session; once the file is written, a new session with the same model starts with the note in its first message, opens, and takes over the old one's group place, role and lead badge. It refuses busy sessions, worktree sessions, workers a leader opened and leaders of a group with orchestration on, and warns about background work that may still be running.
+
 ## 0.59.2
 
 - Board: each open worker and each task card under *Workers and tasks* shows the tokens that worker used (subagents included, closed workers too; hover for the split). With one task per worker, the card shows what that task cost. A worker that took several tasks says so in the tooltip.

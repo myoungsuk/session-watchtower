@@ -1,0 +1,157 @@
+'use strict';
+// 대화 크기 색(첫 답보다 커진 만큼)·식음 표시·"새 세션으로 넘기기" 시험.
+// 넘기기: 옛 세션에 인계 파일을 쓰라는 글을 클립보드에 넣고 옛 세션을 연다 → 인계 파일이 생기고 옛 세션이 쉬면
+// 같은 모델로 새 세션을 만들어(첫 질문에 인계 글을 넣어) 열고, 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const fx = require('./helpers/fixture');
+
+const { home, project, markers } = fx.makeHome();
+const stub = require('./helpers/vscode-stub').install({
+  extDir: path.join(__dirname, '..'), language: 'en', workspace: project,
+  config: { attentionMarkerDir: markers, pollSeconds: 1, notifyStuckMinutes: 0, notifyWaiting: false },
+});
+const ext = require('../extension.js');
+const T = ext._test;
+
+const projDir = path.join(home, '.claude', 'projects', fx.encode(project));
+const OLD = 'aaaaaaaa-1111-4222-8333-444444444444';
+const MATE = 'bbbbbbbb-1111-4222-8333-444444444444';
+const now = Date.now();
+const usage = (n) => ({ input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: n - 2, output_tokens: 1 });
+const reply = (n, ts) => ({ type: 'assistant', sessionId: OLD, isSidechain: false, timestamp: new Date(ts).toISOString(), message: { id: 'm' + n, model: 'claude-opus-5-5', role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: usage(n) } });
+const ask = (t) => ({ type: 'user', sessionId: OLD, cwd: project, message: { role: 'user', content: t } });
+const oldFile = fx.claudeSession(home, project, OLD, [
+  ask('일 시작'), reply(80000, now - 3 * 3600e3), ask('계속'), reply(190000, now - 2 * 3600e3),
+  { type: 'custom-title', sessionId: OLD, customTitle: '조아 대장' },
+]);
+fx.claudeSession(home, project, MATE, [ask('x'), reply(50000, now - 60e3), { type: 'custom-title', sessionId: MATE, customTitle: '관리 앱' }]);
+fx.registerSession(home, process.pid, OLD, { status: 'idle', cwd: project, name: 'a', nameSource: 'derived', statusUpdatedAt: now - 2 * 3600e3 });
+const groupsFile = () => path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json');
+fs.mkdirSync(path.dirname(groupsFile()), { recursive: true });
+fs.writeFileSync(groupsFile(), JSON.stringify({ groups: [{ id: 'g1', name: '조아', lead: OLD, members: { [OLD]: { role: '대장', at: 1 }, [MATE]: { role: '관리 앱', at: 2 } } }] }));
+
+const log = path.join(home, 'fake-claude.log');
+const fakeBin = path.join(home, 'fake-claude');
+fs.writeFileSync(fakeBin, `#!/bin/sh
+printf '%s\\n' "$PWD" "$@" > '${log}'
+cat >> '${log}'
+sid=''; prev=''
+for a in "$@"; do [ "$prev" = "--session-id" ] && sid="$a"; prev="$a"; done
+printf '%s\\n' '{"type":"user","entrypoint":"sdk-cli","sessionId":"'$sid'","cwd":"'$PWD'","message":{"role":"user","content":"hi"}}' '{"type":"assistant","entrypoint":"sdk-cli","sessionId":"'$sid'","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"ready"}]}}' > '${projDir}'/$sid.jsonl
+echo ready
+`);
+fs.chmodSync(fakeBin, 0o755);
+
+ext.activate(stub.context);
+T.setClaudeBin(fakeBin);
+const web = stub.openWebview('claudeSessionChanges.sessions');
+web.send({ type: 'ready' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, what, ms = 8000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) { const v = fn(); if (v) return v; await sleep(30); }
+  assert.fail('기다렸지만 안 됨: ' + what);
+}
+const rowOf = (sid) => {
+  const p = web.lastPayload();
+  const all = [...(p.mine || []), ...((p.teams || []).flatMap((t) => t.rows)), ...((p.groups || []).flatMap((g) => g.rows || []))];
+  return all.find((r) => r.sid === sid);
+};
+
+test('색은 첫 답보다 커진 만큼: +5만 미만 초록 · +10만 미만 노랑 · 그 이상 빨강, 첫 답을 모르면 옛 % 기준', () => {
+  const g = (used, start) => T.contextGauge({ used, window: 300000, source: 'setting', start }).level;
+  assert.strictEqual(g(120000, 80000), 'lo');
+  assert.strictEqual(g(140000, 80000), 'mid');
+  assert.strictEqual(g(185000, 80000), 'hi');
+  assert.strictEqual(g(160000, 0), 'mid', '첫 답 모름: 300k의 50% 넘음');
+  assert.strictEqual(g(100000, 0), 'lo');
+  const z = T.contextGauge({ used: 185000, window: 300000, source: 'setting', start: 80000 });
+  assert.strictEqual(z.grow, 105000);
+  assert.match(z.tip, /Every reply re-reads about 185k tokens \(first reply 80k, \+105k since\)/);
+  assert.match(z.tip, /hand this one off/);
+});
+
+test('식음: 살아 있고 쉬는 노랑·빨강 세션의 마지막 답이 1시간 넘었을 때만', () => {
+  const s = (o) => ({ alive: true, status: 'idle', context: { ts: now - 2 * 3600e3 }, ...o });
+  const hi = { level: 'hi' };
+  assert.strictEqual(T.coldOf(s(), hi, now), true);
+  assert.strictEqual(T.coldOf(s({ context: { ts: now - 30 * 60e3 } }), hi, now), false, '30분');
+  assert.strictEqual(T.coldOf(s({ status: 'busy' }), hi, now), false, '작업 중');
+  assert.strictEqual(T.coldOf(s(), { level: 'lo' }, now), false, '넘겨도 줄 것이 없는 크기');
+  assert.strictEqual(T.coldOf(s({ alive: false }), hi, now), false, '꺼진 세션');
+  assert.strictEqual(T.coldOf(s(), { level: 'hi', compacted: true }, now), false, '압축 직후');
+});
+
+test('넘기기를 막는 경우: Codex·작업 중·worktree·대장이 연 일꾼·오케스트레이션이 켜진 그룹의 대장', () => {
+  const s = { sid: OLD, title: 't', alive: true, status: 'idle' };
+  const none = new Set();
+  assert.strictEqual(T.handoffBlock(s, null, none), '');
+  assert.match(T.handoffBlock({ ...s, agent: 'codex' }, null, none), /Claude Code/);
+  assert.match(T.handoffBlock({ ...s, status: 'busy' }, null, none), /working right now/);
+  assert.match(T.handoffBlock({ ...s, worktree: 'w1' }, null, none), /worktree/);
+  assert.match(T.handoffBlock(s, null, new Set([OLD])), /wt-orch/);
+  assert.match(T.handoffBlock(s, { orch: true, lead: OLD, members: { [OLD]: { role: '' } } }, none), /orchestration on/);
+  assert.strictEqual(T.handoffBlock(s, { lead: OLD, members: { [OLD]: { role: '' } } }, none), '', '스위치가 꺼진 그룹의 대장은 된다');
+});
+
+test('줄에 크기 막대·식음·넘기기 단추 정보가 실린다', async () => {
+  const r = await waitFor(() => rowOf(OLD), '옛 세션 줄');
+  assert.strictEqual(r.ctx.level, 'hi');
+  assert.strictEqual(r.ctx.start, 80000);
+  assert.strictEqual(r.cold, true);
+  assert.strictEqual(r.handoff, true);
+});
+
+test('넘기기: 요청 글 → 인계 파일 → 같은 모델 새 세션, 그룹 자리와 대장 지위를 옮긴다', async () => {
+  stub.calls.length = 0;
+  web.send({ type: 'handoff', sid: OLD });
+  await waitFor(() => stub.state.clipboard, '클립보드');
+  const note = path.join(home, '.claude', 'session-watchtower', 'handoff', OLD + '.md');
+  assert.ok(stub.state.clipboard.includes(note), '인계 파일 경로');
+  assert.ok(stub.state.clipboard.includes(oldFile), '옛 대화 기록 경로');
+  assert.ok(stub.calls.some((c) => c[0] === 'claude-vscode.editor.open' && c[1] === OLD), '옛 세션을 연다');
+  assert.strictEqual(fs.statSync(path.dirname(note)).mode & 0o777, 0o700);
+  fs.rmSync(log, { force: true });
+  fs.writeFileSync(note, '# 인계\n목표: 판 만들기\n');
+  const made = await waitFor(() => stub.calls.find((c) => c[0] === 'claude-vscode.editor.open' && c[1] !== OLD), '새 세션 열기');
+  const sid = made[1];
+  const [cwd, ...rest] = fs.readFileSync(log, 'utf8').split('\n');
+  assert.strictEqual(cwd, project);
+  const text = rest.join('\n');
+  assert.match(text, /--model\nclaude-opus-5-5\n/, '같은 모델');
+  assert.match(text, /This conversation was started by Session Watchtower to set its model\./, '첫 질문은 모델 정하기 질문으로 시작한다(시작 크기에서 빠진다)');
+  assert.ok(text.includes('목표: 판 만들기'), '인계 글을 첫 질문에 넣는다');
+  const title = fs.readFileSync(path.join(projDir, sid + '.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((o) => o.type === 'custom-title').pop().customTitle;
+  assert.strictEqual(title, '조아 대장 (continued)');
+  const g = JSON.parse(fs.readFileSync(groupsFile(), 'utf8')).groups[0];
+  assert.deepStrictEqual(Object.keys(g.members).sort(), [MATE, sid].sort(), '옛 세션 자리를 새 세션이 받는다');
+  assert.strictEqual(g.members[sid].role, '대장');
+  assert.strictEqual(g.lead, sid);
+});
+
+test('보드 표의 제목 짝짓기는 "(continued)"·"(이어서)"를 떼고 본다', () => {
+  assert.strictEqual(T.sameBoardTitle('조아 대장 (continued)'), '조아 대장');
+  assert.strictEqual(T.sameBoardTitle('조아 대장 (이어서)'), '조아 대장');
+  assert.strictEqual(T.sameBoardTitle('조아 대장'), '조아 대장');
+});
+
+test('돌고 있을지 모르는 백그라운드 작업: 끝 알림이 없는 12시간 안의 것만', () => {
+  const S = require('../scanner.js');
+  const t = (h) => new Date(now - h * 3600e3).toISOString();
+  const start = (id, h, input, name) => ({ type: 'assistant', isSidechain: false, timestamp: t(h), message: { role: 'assistant', content: [{ type: 'tool_use', id, name: name || 'Bash', input }] } });
+  const f = path.join(home, 'bg.jsonl');
+  fs.writeFileSync(f, [
+    start('t1', 1, { command: 'npm test', description: '시험', run_in_background: true }),
+    start('t2', 1, { command: 'make', description: '빌드', run_in_background: true }),
+    start('t3', 20, { command: 'old', description: '옛 작업', run_in_background: true }),
+    start('t4', 0.5, { command: 'tail -f x', description: '로그 보기' }, 'Monitor'),
+    start('t5', 0.5, { command: 'ls', description: '앞 작업' }),
+    { type: 'queue-operation', operation: 'enqueue', content: '<task-notification><tool-use-id>t2</tool-use-id><status>completed</status></task-notification>' },
+  ].map((o) => JSON.stringify(o)).join('\n') + '\n');
+  assert.deepStrictEqual(S.runningBackground(f, now).map((x) => x.what).sort(), ['로그 보기', '시험'].sort());
+});
+
+test.after(() => { ext.deactivate(); });

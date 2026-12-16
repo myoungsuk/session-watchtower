@@ -143,9 +143,10 @@ test('세션 창: 상태·지금 하는 일·변경 규모·다른 폴더 묶음
   assert.match(p.strings.diffTip, /^Last 24 hours: /);
   const g = p.groups.find((x) => x.key === 'other-app');
   assert.ok(g && g.rows[0].canOpen === true && g.rows[0].state === 'idle', '다른 폴더 세션도 누를 수 있다(그 폴더 창에서 연다)');
-  // 대화 크기: 15만 ÷ 기준. 시험 홈에는 설정이 없어 그 모델(Opus 4.6, 200k 창)의 기본 압축 지점과 비교한다
-  assert.deepStrictEqual([g.rows[0].ctx.pct, g.rows[0].ctx.level], [75, 'mid']);
-  assert.strictEqual(g.rows[0].ctx.tip, 'Conversation size 150k / 200k (75%) · default auto-compact point for claude-opus-4-6');
+  // 대화 크기: 15만 ÷ 기준. 시험 홈에는 설정이 없어 그 모델(Opus 4.6, 200k 창)의 기본 압축 지점과 비교한다.
+  // 색은 첫 답보다 커진 만큼으로 정한다: 답이 하나뿐이라 첫 답(15만)과 같아 초록(넘겨도 줄 것이 없다)
+  assert.deepStrictEqual([g.rows[0].ctx.pct, g.rows[0].ctx.level, g.rows[0].ctx.grow], [75, 'lo', 0]);
+  assert.strictEqual(g.rows[0].ctx.tip, 'Conversation size 150k / 200k (75%) · default auto-compact point for claude-opus-4-6\nEvery reply re-reads about 150k tokens (first reply 150k, +0k since).');
   assert.strictEqual(g.rows[0].ctx.text, '150k / 200k');
   assert.match(g.rows[0].tip, /Conversation size 150k/, '줄 설명에도 나온다');
   assert.strictEqual(a.ctx, null, '응답 토큰 기록이 없는 세션은 대화 크기 구역에 나오지 않는다');

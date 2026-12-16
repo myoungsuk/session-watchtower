@@ -8,7 +8,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { execFile } = require('child_process');
-const { parsePatch, LIVE_MS, codexPatchText } = require('./scanner');
+const { parsePatch, LIVE_MS, codexPatchText, runningBackground } = require('./scanner');
 const mcp = require('./mcp');
 const usage = require('./usage');
 const phoneboard = require('./phoneboard');
@@ -1247,8 +1247,10 @@ const withoutLead = (role) => splitRoles(String(role || '').replace(/·/g, ','))
 
 // 보드 표의 줄과 세션 제목 짝짓기: 굵은 글씨 제목이 같은 줄 → 세션 이름 칸 전체가 같은 줄 → 세션 이름 칸에 제목이 들어 있는 줄
 const normTitle = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+// "새 세션으로 넘기기"가 붙인 꼬리(이어서)는 떼고 본다: 넘겨받은 세션이 옛 세션의 보드 줄을 그대로 잇는다
+const sameBoardTitle = (t) => normTitle(t).replace(/\s*\((?:continued|이어서)\)$/, '');
 function rowForTitle(rows, title) {
-  const t = normTitle(title);
+  const t = sameBoardTitle(title);
   if (t.length < 2) return null;
   return rows.find((r) => r.bold.includes(t)) || rows.find((r) => r.cell === t) || rows.find((r) => r.cell.includes(t)) || null;
 }
@@ -2151,7 +2153,7 @@ async function boardPayload(id) {
       // 닫힌 일꾼은 칩에서 뺀다: 그 일꾼의 결과·인계 파일은 아래 할 일 카드에 남아 있다
       workers: d.workers.filter((w) => !w.pending && !w.closedAt).reverse().map((w) => {
         const s = byId.get(w.sid);
-        const z = s && s.alive ? contextGauge(s.context) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
+        const z = s && s.alive ? contextGauge(ctxOf(s)) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
         const zz = z ? orch.convSize(w.sid, (live.get(w.sid) || {}).cwd, HOME) : null; // 첫 답보다 10만 넘게 커졌는지(대장의 Large 줄과 같은 기준)
         const t = tokOf(w.sid);
         return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', tok: tokText(t), tokTip: t ? tokensTip(t) : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
@@ -3365,13 +3367,20 @@ function sessionRow(s, tabs, team) {
   const lead = !!(eff && eff.lead);
   const role = eff ? eff.extra : '';
   const roleFromBoard = !!(eff && eff.extraSource === 'board');
-  const ctx = cfg().contextSize ? contextGauge(s.context) : null; // 설정 contextSize를 끄면 상태 표시줄의 대화 크기도 줄 설명의 크기도 없다
+  const ctx = cfg().contextSize ? contextGauge(ctxOf(s)) : null; // 설정 contextSize를 끄면 상태 표시줄의 대화 크기도 줄 설명의 크기도 없다
+  const cold = coldOf(s, ctx);
+  // 줄 막대: 넘길 만큼 커졌거나(노랑·빨강) 식은 세션만. 칸 끝은 첫 답보다 +150k(눈금 +50k·+100k), 첫 답을 모르면 자동 압축 기준의 %
+  const k = (x) => Math.round(x / 1000) + 'k';
+  const gauge = s.alive && ctx && !ctx.compacted && !ctx.estimated && (ctx.level !== 'lo' || cold)
+    ? { level: ctx.level, w: Math.min(100, ctx.grow != null ? Math.round(Math.max(0, ctx.grow) / 1500) : ctx.pct), text: ctx.grow != null ? k(ctx.used) + ' (+' + k(Math.max(0, ctx.grow)) + ')' : k(ctx.used) + ' (' + ctx.pct + '%)' }
+    : null;
   return {
     team: team ? team.id : '', role, roleFromBoard, lead,
-    sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + (s.tokens ? '\n' + tokensTip(s.tokens) : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
+    sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + (cold ? '\n' + L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.') : '') + (s.tokens ? '\n' + tokensTip(s.tokens) : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
     files: m ? m.files.length : 0, add, del, now: [subText(s, st), nowText(s, st)].filter(Boolean).join(' · '), folder: inWorkspace(s) ? '' : s.project || '', worktree: s.worktree || '',
     overlap: m ? m.files.filter((f) => f.overlap).length : 0,
-    ctx,
+    ctx, cold, gauge,
+    handoff: !codex && !!s.alive && canOpen && !s.worktree && !!ctx && !ctx.compacted && !ctx.estimated && (ctx.level === 'hi' || cold),
   };
 }
 
@@ -3383,8 +3392,38 @@ function tokensTip(t, n, closed) {
   return what + ': ' + L('{0} new input · {1} read from cache · {2} output', tokNum(t.input + t.cacheWrite), tokNum(t.cacheRead), tokNum(t.output)) + (t.partial ? ' ' + L('(still counting)') : '');
 }
 
+// 첫 답 크기(지시문·도구·메모리처럼 새 세션도 처음부터 읽는 몫). 바뀌지 않으므로 기록 파일마다 한 번만 잰다(못 재면 다음에 다시)
+const startSizes = new Map();
+function startOf(s) {
+  if (!s || !s.file || s.agent === 'codex') return 0;
+  if (startSizes.has(s.file)) return startSizes.get(s.file);
+  const v = orch.startSize(s.file);
+  if (v > 0) startSizes.set(s.file, v);
+  return v;
+}
+// 색은 첫 답보다 얼마나 커졌는지로 정한다: 새 세션도 첫 답 크기에서 시작하므로, 넘겨서 줄일 수 있는 몫은 그 차이뿐이다.
+// 10만은 대장의 Large 줄(orch.GROW_LARGE)과 전역 지침 19절("첫 답보다 10만쯤 커진 크기")과 같은 선. 첫 답을 모르면 옛 기준(자동 압축 기준의 %)
+const GROW_MID = 50000;
+const ctxOf = (s) => (s && s.context ? { ...s.context, start: startOf(s) } : null);
+// 1시간 넘게 답이 없던 큰 대화: Claude Code 캐시(1시간, API 키·초과 사용은 5분)가 사라져 다음 답이 대화 전체를 비싼 값으로 다시 쓴다
+const COLD_MS = 3600e3;
+const coldOf = (s, z, now) => !!(s && s.alive && s.status !== 'busy' && z && !z.compacted && !z.estimated && z.level !== 'lo'
+  && s.context && s.context.ts > 0 && (now || Date.now()) - s.context.ts > COLD_MS);
+
+// "새 세션으로 넘기기"를 막는 이유(없으면 ''). 대장이 연 일꾼은 대장이 wt-orch로 넘긴다. 오케스트레이션이 켜진 그룹의 대장은
+// 일꾼들이 그 세션에 보고하므로 넘기면 보고가 옛 세션으로 간다. worktree 세션은 새 세션을 같은 worktree에 띄울 수 없어 막는다
+function handoffBlock(s, g, workers) {
+  if (!s || s.agent === 'codex') return L('Only Claude Code sessions can be handed off.');
+  if (s.status === 'busy') return L('"{0}" is working right now. Hand it off after it finishes its reply.', s.title);
+  if (s.worktree) return L('"{0}" runs in a git worktree. Only sessions in the window folder can be handed off.', s.title);
+  if (workers && workers.has(s.sid)) return L('"{0}" is a worker its lead opened. The lead hands workers off with wt-orch.', s.title);
+  if (g && g.orch && leadOf(g) === s.sid) return L('"{0}" leads a group with orchestration on, and its workers report to it. Turn orchestration off for that group first.', s.title);
+  return '';
+}
+
 // 대화 크기(상태 표시줄의 대화 크기 항목): 마지막 응답에 들어간 토큰 ÷ 자동 압축 기준(Claude는 settings의 autoCompactWindow, Codex는 모델 문맥 창)
-// 색은 50% 미만 초록 · 80% 미만 노랑 · 그 이상 빨강(50%는 전역 지침 19절 "15만쯤 넘으면 /compact 권함"과 맞춘 선)
+// 색은 첫 답보다 커진 만큼으로 +5만 미만 초록 · +10만 미만 노랑 · 그 이상 빨강(위 GROW_MID·orch.GROW_LARGE).
+// 첫 답을 모르면(Codex·아직 첫 답 전) 자동 압축 기준의 50% 미만 초록 · 80% 미만 노랑 · 그 이상 빨강
 function contextGauge(c) {
   if (!c || !(c.used > 0) || !(c.window > 0)) return null;
   const pct = Math.round((c.used / c.window) * 100);
@@ -3414,7 +3453,11 @@ function contextGauge(c) {
     setting: () => L('Conversation size {0} / {1} ({2}%) · autoCompactWindow setting', n(c.used), n(c.window), pct) + where,
     default: () => L('Conversation size {0} / {1} ({2}%) · default auto-compact point for {3}', n(c.used), n(c.window), pct, c.model || '?'),
   }[c.source] || (() => L('Conversation size {0} / {1} ({2}%) · unknown model, assumed {1}', n(c.used), n(c.window), pct));
-  return { pct, level: pct >= 80 ? 'hi' : pct >= 50 ? 'mid' : 'lo', tip: tip(), text: n(c.used) + ' / ' + n(c.window) };
+  const grow = c.start > 0 ? c.used - c.start : null;
+  const level = grow == null ? (pct >= 80 ? 'hi' : pct >= 50 ? 'mid' : 'lo') : grow >= orch.GROW_LARGE ? 'hi' : grow >= GROW_MID ? 'mid' : 'lo';
+  const plain = grow == null ? '' : '\n' + L('Every reply re-reads about {0} tokens (first reply {1}, +{2} since).', n(c.used), n(c.start), n(Math.max(0, grow)))
+    + (level === 'hi' ? ' ' + L('A new session would start near {0}; hand this one off to save tokens.', n(c.start)) : '');
+  return { pct, level, grow, start: c.start || 0, used: c.used, tip: tip() + plain, text: n(c.used) + ' / ' + n(c.window) };
 }
 
 function sessionsPayload() {
@@ -3440,6 +3483,9 @@ function sessionsPayload() {
     lgBusy: L('Working'), lgWaiting: L('Waiting for you (approval or answer)'), lgDone: L('Just finished (less than 10 minutes ago)'), lgIdle: L('Idle'), lgOff: L('Off (no Claude process)'),
     lgA: L('Created in this session'), lgM: L('Modified in this session'), lgD: L('Not on disk anymore (deleted)'), lgQ: L('Guessed from shell commands (not certain)'),
     lgTab: L('Shown in a tab right now'),
+    handoff: L('Hand off'), handoffTip: L('Hand off to a new session: this session writes a handoff file, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.'),
+    cold: L('cold'), coldTip: L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.'),
+    lgGauge: L('Conversation growth since its first reply (yellow +50k, red +100k)'), lgCold: L('No reply for over an hour: the next reply re-sends the whole conversation'),
     thisFolder: L('This folder'), leadName: isKo() ? '대장' : 'Lead', leadTip: L('Lead of this group: takes the reports and gives the instructions'), roleFromBoard: L('Role from the team board (the lead changes it there)'), addToGroup: L('Put in a group'), removeFromGroup: L('Remove from group'), setRole: L('Set role'),
     openBoard: L('Open the group board'), renameGroup: L('Rename group'), deleteGroup: L('Delete group'),
     teamEmpty: L('No sessions yet: use the group button on a session row'), teamTip: L('Group: {0} session(s). The board shows them all in one place.', '{0}'),
@@ -3536,6 +3582,7 @@ class SessionsWebview {
       else if (m.type === 'overlap' && typeof m.sid === 'string') showOverlaps(m.sid);
       else if (m.type === 'review' && typeof m.sid === 'string') openSessionChanges(m.sid);
       else if (m.type === 'archive' && typeof m.sid === 'string') setArchived(m.sid, true);
+      else if (m.type === 'handoff' && typeof m.sid === 'string') startHandoff(m.sid);
       else if (m.type === 'unarchive' && typeof m.sid === 'string') setArchived(m.sid, false);
       else if (m.type === 'pickArchive') pickArchiveAfter();
       else if (m.type === 'rename' && typeof m.sid === 'string') renameSession(m.sid);
@@ -3572,7 +3619,7 @@ function contextPayload() {
   // 기본은 이 창의 작업 폴더에서 연 세션만(설정 contextSizeScope = all이면 다른 폴더도). 폴더를 안 연 창은 inWorkspace가 모두 참
   const all = cfg().contextSizeScope === 'all';
   const rows = !cfg().contextSize ? [] : sessionsModel.filter((s) => s.alive && (all || inWorkspace(s))).map((s) => {
-    const ctx = contextGauge(s.context);
+    const ctx = contextGauge(ctxOf(s));
     return ctx ? { sid: s.sid, title: s.title, canOpen: canOpenSession(s), folder: inWorkspace(s) ? '' : s.project || '', ctx } : null;
   }).filter(Boolean).sort((a, b) => b.ctx.pct - a.ctx.pct);
   return { rows, hi: rows.filter((r) => r.ctx.level === 'hi').length };
@@ -3697,6 +3744,15 @@ function sessionsHtml(webview) {
   .tag.warn { color: var(--vscode-editorWarning-foreground, #cca700); background: transparent; border: 1px solid var(--vscode-editorWarning-foreground, #cca700); }
   button.tag.warn { font: inherit; font-size: 10.5px; line-height: 13px; cursor: pointer; }
   button.tag.warn:hover { background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 15%, transparent); }
+  .tag.cold { color: var(--vscode-charts-blue); background: transparent; border: 1px solid var(--vscode-charts-blue); }
+  .gauge { flex-shrink: 0; position: relative; width: 44px; height: 5px; border-radius: 3px; overflow: hidden; background: linear-gradient(90deg, transparent calc(33.3% - 1px), var(--vscode-editor-background) calc(33.3% - 1px) 33.3%, transparent 33.3% calc(66.6% - 1px), var(--vscode-editor-background) calc(66.6% - 1px) 66.6%, transparent 66.6%), var(--vscode-widget-border, rgba(128, 128, 128, 0.3)); }
+  .gauge i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--vscode-charts-green); }
+  .gauge.mid i { background: var(--vscode-charts-yellow); }
+  .gauge.hi i { background: var(--vscode-charts-red); }
+  .gtext { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .gtext.hi { color: var(--vscode-charts-red); }
+  button.handoff { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 16px; padding: 0; border-radius: 3px; cursor: pointer; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; }
+  button.handoff:hover { background: var(--vscode-button-hoverBackground); }
   .tag.wt { color: var(--vscode-descriptionForeground); background: transparent; border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35)); }
   .gdesc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bell { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-charts-blue); flex-shrink: 0; }
@@ -3802,6 +3858,7 @@ function sessionsHtml(webview) {
     const tip = String(strings.diffTip || '').replace('{1}', add).replace('{2}', del);
     return '<span class="ds" title="' + esc(tip) + '"><span class="a">+' + add + '</span><span class="d">−' + del + '</span><span class="sq">' + sq + '</span></span>';
   }
+  const handoffIcon = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 4h6v8h-6z"/><path d="M8.5 8H14"/><path d="M11.5 5.5L14 8l-2.5 2.5"/></svg>';
   const archiveIcon = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 3.5h12v3H2z"/><path d="M3 6.5v6h10v-6"/><path d="M6.5 9h3"/></svg>';
   const restoreIcon = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8.5v4h10v-4"/><path d="M8 10V2.5"/><path d="M5.5 5 8 2.5 10.5 5"/></svg>';
   const folderIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M1.5 4.5v8h13v-6.5h-6l-1.5-1.5z"/></svg>';
@@ -3825,17 +3882,21 @@ function sessionsHtml(webview) {
       + (inArchive ? btn('unarchive', strings.unarchive, restoreIcon) : btn('archive', strings.archive, archiveIcon));
     const ds = diffstat(r.add || 0, r.del || 0);
     // 둘째 줄: 지금 하는 일(작업 중·기다림일 때)과 변경 규모. 둘 다 없으면 한 줄짜리
-    const sub = !(last && last.compact) && (r.now || ds) ? '<div class="sub"><span class="now ' + esc(r.state) + '">' + esc(r.now) + '</span>' + ds + '</div>' : '';
+    const gauge = r.gauge ? '<span class="gauge ' + esc(r.gauge.level) + '" title="' + esc(r.ctx ? r.ctx.tip : '') + '"><i style="width:' + Number(r.gauge.w) + '%"></i></span><span class="gtext ' + esc(r.gauge.level) + '">' + esc(r.gauge.text) + '</span>' : '';
+    // 넘기기 단추는 좁은 옆 창에서도 늘 보이게 첫 줄에 작은 그림 단추로(마우스를 올려야 보이는 다른 단추와 달리)
+    const hand = r.handoff ? '<button class="handoff" data-act="handoff" data-sid="' + esc(r.sid) + '" title="' + esc(strings.handoff + ' · ' + strings.handoffTip) + '" aria-label="' + esc(strings.handoff) + '">' + handoffIcon + '</button>' : '';
+    const sub = !(last && last.compact) && (r.now || ds || gauge) ? '<div class="sub"><span class="now ' + esc(r.state) + '">' + esc(r.now) + '</span>' + gauge + ds + '</div>' : '';
     return '<div class="row' + (r.canOpen ? '' : ' other') + (r.tab ? ' tab' : '') + '" role="listitem" tabindex="0" data-sid="' + esc(r.sid) + '" data-open="' + (r.canOpen ? '1' : '') + '" title="' + esc(r.tip) + '">'
       + '<div class="l1"><span class="dot ' + esc(r.state) + '"></span><span class="title">' + esc(r.title) + '</span>'
       + (r.lead ? '<span class="tag lead" title="' + esc(strings.leadTip + (r.role ? ' · ' + r.role : '')) + '">' + crownIcon + esc(strings.leadName) + '</span>' : '')
       // 좁은 옆 창에서는 대장 줄의 다른 역할을 배지 설명으로만(제목 자리를 남긴다). 보드에는 둘 다 나온다
       + (r.role && !r.lead ? '<span class="tag role' + (r.roleFromBoard ? ' board' : '') + '" title="' + esc(r.roleFromBoard ? strings.roleFromBoard : strings.setRole) + '">' + esc(r.role) + '</span>' : '')
       + (r.codex ? '<span class="tag">Codex</span>' : '')
+      + (r.cold ? '<span class="tag cold" title="' + esc(strings.coldTip) + '">' + esc(strings.cold) + '</span>' : '')
       + (r.overlap ? '<button class="tag warn" data-act="overlap" data-sid="' + esc(r.sid) + '" title="' + esc(String(strings.overlapTip || '').replace('{0}', r.overlap)) + '">⚠ ' + r.overlap + '</button>' : '')
       + (inArchive && r.folder ? '<span class="tag">' + esc(r.folder) + '</span>' : '')
       + (r.worktree ? '<span class="tag wt" title="' + esc(String(strings.worktreeTip || '').replace('{0}', r.worktree)) + '">worktree</span>' : '')
-      + '<span class="meta">' + esc(r.meta) + '</span>' + acts + '</div>' + sub + '</div>';
+      + hand + '<span class="meta">' + esc(r.meta) + '</span>' + acts + '</div>' + sub + '</div>';
   }
   // 색 범례(? 단추)
   const legendBox = document.getElementById('legend');
@@ -3857,6 +3918,7 @@ function sessionsHtml(webview) {
       + lg('<span class="dot idle"></span>', s.lgIdle) + lg('<span class="dot off"></span>', s.lgOff) + lg('<span class="tabkey"></span>', s.lgTab)
       + '<h4>' + esc(s.lgRow) + '</h4>'
       + lg('<span style="color:var(--vscode-charts-green)">&#9656;</span>', s.lgNow) + lg('<span class="sq"><i class="a"></i><i class="d"></i></span>', s.lgDiff)
+      + lg('<span class="gauge hi"><i style="width:70%"></i></span>', s.lgGauge) + lg('<span class="tag cold">' + esc(s.cold) + '</span>', s.lgCold)
       + '<h4>' + esc(s.lgFiles) + '</h4>'
       + lg(mark('A', 'addedResourceForeground'), s.lgA) + lg(mark('M', 'modifiedResourceForeground'), s.lgM)
       + lg(mark('D', 'deletedResourceForeground'), s.lgD) + lg(mark('?', 'ignoredResourceForeground'), s.lgQ);
@@ -4189,7 +4251,8 @@ async function newClaudeSession() {
 // 패널은 이어 열 때 모델을 넘기지 않아 세션에 남은 모델로 계속 돈다(Claude Code 2.1.346에서 확인).
 // claude -p로 만든 세션은 기록에 entrypoint "sdk-cli"가 찍히고, Claude Code는 그런 세션을 목록에서 빼고 ID로도 열지 못한다(새 빈 대화가 열림).
 // 그래서 이 확장이 만든 세션에 한해 그 표시를 "cli"(터미널에서 시작한 세션)로 바꾼다. 다른 세션의 기록은 건드리지 않는다.
-const NEW_MODEL_PROMPT = 'This conversation was started by Session Watchtower to set its model. Reply with the single word: ready';
+const NEW_MODEL_HEAD = 'This conversation was started by Session Watchtower to set its model.'; // orch.js SETUP_PROMPT와 같다(시작 크기에서 이 답을 뺀다)
+const NEW_MODEL_PROMPT = NEW_MODEL_HEAD + ' Reply with the single word: ready';
 const NEW_MODEL_TIMEOUT_MS = 180000;
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[0-9a-z]+\])?$/;
 
@@ -4256,13 +4319,14 @@ function worktreeFromHeadArgs(shell) {
   return ['--settings', shell && /\s/.test(file) ? `"${file}"` : file];
 }
 
-async function createModelSession(model, title, folder, worktree) {
+// prompt: 첫 질문(없으면 모델 정하기 한 단어 질문). NEW_MODEL_HEAD로 시작해야 그 답이 시작 크기에서 빠진다
+async function createModelSession(model, title, folder, worktree, prompt) {
   const sid = crypto.randomUUID();
   const bin = claudeBin();
   const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
   // 첫 답은 도구·MCP 서버 없이 받는다(빠르고 싸다). 이어 연 패널은 평소대로 도구와 MCP를 쓴다
   const args = ['-p', '--model', model, '--session-id', sid, ...(worktree ? ['-w', worktree, ...worktreeFromHeadArgs(shell)] : []), ...(shell ? [] : ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'])];
-  const r = await runClaudeOnce(bin, args, folder, NEW_MODEL_PROMPT);
+  const r = await runClaudeOnce(bin, args, folder, prompt || NEW_MODEL_PROMPT);
   const file = findSessionLog(sid);
   if (r.err || !file) {
     const why = r.err && r.err.code === 'ENOENT' ? L('Could not find the Claude Code program. Install the Claude Code extension, or put "claude" on PATH.')
@@ -4307,6 +4371,120 @@ async function newClaudeSessionWithModel() {
   const sid = made.sid;
   requestScan(true);
   return openClaudeSession(sid);
+}
+
+// ---------- 새 세션으로 넘기기 ----------
+// 커진 대화는 답마다 그 크기를 다시 읽는다. 옛 세션이 인계 파일을 쓰면 같은 모델로 새 세션을 만들어 그 글을 첫 질문에 넣는다.
+// 이 확장은 AI에게 글을 보내지 않는다: 인계를 부탁하는 글은 클립보드에 넣고 사용자가 옛 세션에 붙여 보낸다
+const HANDOFF_WAIT_MS = 30 * 60e3;
+const HANDOFF_POLL_MS = 2000;
+const HANDOFF_NOTE_MAX = 60000; // 첫 질문에 넣을 인계 글 상한(글자). 넘으면 파일 경로만 넣는다
+const handoffNoteDir = () => path.join(HOME, '.claude', 'session-watchtower', 'handoff');
+const handoffWaits = new Map(); // 옛 세션 ID → 기다리기 멈추기
+
+function handoffRequest(s, note) {
+  const k = (x) => Math.round(x / 1000) + 'k';
+  const size = s.context && s.context.used > 0 ? (isKo() ? `지금 약 ${k(s.context.used)}` : `about ${k(s.context.used)} now`) : '';
+  if (isKo()) {
+    return [`[새 세션으로 넘기기] 이 대화가 커져서${size ? `(${size})` : ''} 새 세션으로 넘기려고 합니다. 새 세션은 아래 인계 파일을 보고 이어서 일하니, 지금까지의 일을 정리해 주세요.`, '',
+      `- 쓸 곳: \`${note}\` (Write 도구로 한 번에 쓰고, 다른 일은 시작하지 마세요)`,
+      '- 담을 것:', '  1. 목표: 이 세션이 하던 일과 완료 기준', '  2. 사용자가 정한 것: 승인·결정 문장은 원문 그대로, 언제 말했는지와 함께',
+      '  3. 끝난 일: 커밋·바뀐 파일·확인한 결과', '  4. 남은 일: 다음에 할 순서대로', '  5. 주의할 점: 돌고 있는 작업·잠금·하지 말라고 한 것', '  6. 먼저 읽을 파일: 경로와 이유',
+      `- 대화를 그대로 옮기지 말고 요점만 적어 주세요. 새 세션이 자세한 내용을 찾을 때는 이 대화 기록 \`${s.file}\`을 읽습니다.`,
+      '- 다 쓰면 "인계 파일을 썼습니다" 한 줄만 답해 주세요.'].join('\n');
+  }
+  return [`[Hand off to a new session] This conversation has grown${size ? ` (${size})` : ''}, so it moves to a new session. The new session continues from the handoff file below; please sum up the work so far.`, '',
+    `- Write it to: \`${note}\` (one Write call; do not start other work)`,
+    '- Include:', '  1. Goal: what this session was doing and when it is done', "  2. The user's decisions: approvals and decisions word for word, with when they were said",
+    '  3. Done: commits, changed files, what was checked', '  4. Left to do: in the order to do it', '  5. Watch out: running tasks, locks, things you were told not to do', '  6. Read first: paths and why',
+    `- Write the gist, not a copy of the conversation. For details the new session reads this conversation's log: \`${s.file}\`.`,
+    '- When done, reply with one line: "Handoff file written".'].join('\n');
+}
+
+function handoffSetupPrompt(s, note, noteFile) {
+  const body = note.length > HANDOFF_NOTE_MAX ? `(The note is long; read it from ${noteFile}.)` : note;
+  return `${NEW_MODEL_HEAD} It continues the session "${s.title}" (${s.sid}); that conversation's log is ${s.file}. `
+    + `Below is the handoff note that session wrote (also saved at ${noteFile}). Keep it in mind, and when the user writes next, carry on the work from it. Reply with the single word: ready\n\n<handoff>\n${body}\n</handoff>`;
+}
+
+async function startHandoff(sid) {
+  const s = sessionBySid(sid);
+  const why = handoffBlock(s, groupOfSession(sid), openWorkerSids());
+  if (why) return vscode.window.showWarningMessage(why);
+  if (!s.file) return vscode.window.showWarningMessage(L('Could not find the conversation log of "{0}".', s.title));
+  // 돌고 있을지 모르는 백그라운드 작업: 새 세션은 그 작업도 끝 알림도 받지 못한다
+  let bg = [];
+  try { bg = runningBackground(s.file); } catch { /* 못 읽으면 없는 것으로 */ }
+  if (bg.length) {
+    const go = L('Hand off anyway');
+    const pick = await vscode.window.showWarningMessage(L('"{0}" may still have background work running: {1}. The new session will not see it or its result.', s.title, bg.map((t) => t.what).join(', ')), { modal: true }, go);
+    if (pick !== go) return undefined;
+  }
+  const dir = handoffNoteDir();
+  const note = path.join(dir, sid + '.md');
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
+  } catch (e) { return vscode.window.showWarningMessage(L('Could not prepare the handoff folder: {0}', String((e && e.message) || e))); }
+  if (handoffWaits.has(sid)) handoffWaits.get(sid)();
+  const since = Date.now() - 1000;
+  await vscode.env.clipboard.writeText(handoffRequest(s, note));
+  await openClaudeSession(sid);
+  vscode.window.showInformationMessage(L('Copied a handoff request. Paste it into "{0}" and send it; when the handoff file is written, the new session starts by itself (waiting up to 30 minutes).', s.title));
+  let last = '';
+  const until = Date.now() + HANDOFF_WAIT_MS;
+  const timer = setInterval(() => {
+    if (Date.now() > until) {
+      stop();
+      vscode.window.showInformationMessage(L('Stopped waiting for the handoff file of "{0}". Press the hand-off button again to retry.', s.title));
+      return;
+    }
+    let st;
+    try { st = fs.statSync(note); } catch { return; }
+    if (st.mtimeMs < since || !st.size) return;
+    const cur = sessionBySid(sid);
+    const sig = st.size + ':' + st.mtimeMs;
+    // 같은 파일 상태를 두 번 보고, 옛 세션이 답을 마친 뒤에 넘긴다(쓰는 도중의 파일을 읽지 않게)
+    if (sig !== last || (cur && cur.status === 'busy')) { last = sig; return; }
+    stop();
+    finishHandoff(s, note);
+  }, HANDOFF_POLL_MS);
+  const stop = () => { clearInterval(timer); if (handoffWaits.get(sid) === stop) handoffWaits.delete(sid); };
+  handoffWaits.set(sid, stop);
+  return undefined;
+}
+
+async function finishHandoff(old, noteFile) {
+  let note = '';
+  try { note = fs.readFileSync(noteFile, 'utf8').trim(); } catch { /* 아래에서 알린다 */ }
+  if (!note) return vscode.window.showWarningMessage(L('The handoff file {0} is empty or unreadable.', noteFile));
+  const s = sessionBySid(old.sid) || old;
+  const m = String((s.context && s.context.model) || '');
+  const model = MODEL_ID_RE.test(m) ? m : 'opus';
+  const title = sameBoardTitle(s.title) + L(' (continued)');
+  const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting the new session for "{0}"…', s.title) },
+    () => createModelSession(model, title, s.cwd || mcpFolder(), '', handoffSetupPrompt(s, note, noteFile)));
+  if (made.error) return vscode.window.showWarningMessage(L('Could not start the new session: {0}. The handoff file stays at {1}.', made.error, noteFile));
+  // 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다(옛 세션은 그룹에서 빠지고 목록에는 남는다)
+  updateGroups((d) => {
+    const g = d.groups.find((x) => x.members[s.sid]);
+    if (!g) return false;
+    g.members[made.sid] = { role: g.members[s.sid].role || '', at: Date.now() };
+    delete g.members[s.sid];
+    if (g.lead === s.sid) g.lead = made.sid;
+    return true;
+  });
+  requestScan(true);
+  await openClaudeSession(made.sid);
+  const close = L('Close the old tab');
+  const pick = await vscode.window.showInformationMessage(L('"{0}" continues in the new session "{1}". The old conversation and its log stay in the list.', s.title, title), close);
+  if (pick !== close) return undefined;
+  // 줄어 보이는 탭 이름이 새 세션 이름과도 맞으면 어느 탭인지 가릴 수 없어 닫지 않는다
+  const tabs = claudeTabsOf([s.title]);
+  const safe = tabs.filter((t) => !tabLabelMatches(title, t.label));
+  for (const t of safe) { try { await vscode.window.tabGroups.close(t); } catch { /* 이미 닫힘 */ } }
+  if (safe.length < tabs.length) vscode.window.showInformationMessage(L('Close the old tab by hand: its shortened name also fits the new session.'));
+  return undefined;
 }
 
 // ---------- 대장 오케스트레이션(wt-orch) ----------
@@ -6362,6 +6540,7 @@ function deactivate() {
   stopped = true;
   if (timer) clearInterval(timer);
   if (orchTimer) { clearInterval(orchTimer); orchTimer = null; }
+  for (const stop of [...handoffWaits.values()]) stop();
   removeWindowEntry();
   const boardDone = boardHost ? boardHost.stop() : Promise.resolve();
   if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
@@ -6380,4 +6559,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { contextGauge, coldOf, handoffBlock, sameBoardTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
