@@ -1247,8 +1247,14 @@ const withoutLead = (role) => splitRoles(String(role || '').replace(/·/g, ','))
 
 // 보드 표의 줄과 세션 제목 짝짓기: 굵은 글씨 제목이 같은 줄 → 세션 이름 칸 전체가 같은 줄 → 세션 이름 칸에 제목이 들어 있는 줄
 const normTitle = (t) => String(t || '').replace(/\s+/g, ' ').trim();
-// "새 세션으로 넘기기"가 붙인 꼬리(이어서)는 떼고 본다: 넘겨받은 세션이 옛 세션의 보드 줄을 그대로 잇는다
-const sameBoardTitle = (t) => normTitle(t).replace(/\s*\((?:continued|이어서)\)$/, '');
+// "새 세션으로 넘기기"가 붙인 꼬리 (n)과 예전 꼬리 (이어서)는 떼고 본다: 넘겨받은 세션이 옛 세션의 보드 줄을 그대로 잇는다
+const sameBoardTitle = (t) => normTitle(t).replace(/\s*\((?:continued|이어서|\d+)\)$/, '');
+// 넘길 때마다 끝 번호를 하나씩 올린다(이름 → 이름 (2) → 이름 (3)). 이름이 같으면 옛 탭을 가려 닫지 못한다.
+// 괄호 없는 끝 숫자(comibot-3)는 이름의 일부라 건드리지 않는다
+function nextHandoffTitle(t) {
+  const m = normTitle(t).match(/\((\d+)\)$/);
+  return sameBoardTitle(t) + ' (' + (m ? Number(m[1]) + 1 : 2) + ')';
+}
 function rowForTitle(rows, title) {
   const t = sameBoardTitle(title);
   if (t.length < 2) return null;
@@ -4573,7 +4579,7 @@ async function finishHandoff(old, noteFile) {
   if (!note) return vscode.window.showWarningMessage(L('The handoff file {0} is empty or unreadable.', noteFile), { modal: true });
   const s = sessionBySid(old.sid) || old;
   const model = handoffModel(s);
-  const title = sameBoardTitle(s.title) + L(' (continued)');
+  const title = nextHandoffTitle(s.title);
   const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting the new session for "{0}"…', s.title) },
     () => createModelSession(model, title, s.cwd || mcpFolder(), '', handoffSetupPrompt(s, note, noteFile)));
   if (made.error) return vscode.window.showWarningMessage(L('Could not start the new session: {0}. The handoff file stays at {1}.', made.error, noteFile), { modal: true });
@@ -6671,4 +6677,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

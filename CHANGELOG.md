@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.8
+
+- *Hand off* names the new session *<old name> (2)*, then *(3)* and so on, instead of *<old name> (continued)* every time. With the same name twice, the *Close the old tab* button could not tell the two tabs apart and asked you to close it by hand. A number at the end of a name without brackets (*comibot-3*) is left alone, and the team board still matches the new session to the old row.
+
 ## 0.62.7
 
 - `orchestration.maxWorkers` now goes up to 4 (the default stays 3). More workers cost more plan usage, and the leader has more reports to read, so raise it only when the leader keeps up. `wt-orch list` shows the limit the extension last applied to that leader instead of the fixed 3.

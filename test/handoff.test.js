@@ -184,7 +184,7 @@ test('넘기기: 복제본이 쓴 인계 글 → 같은 모델 새 세션, 그�
   assert.match(text, /This conversation was started by Session Watchtower to set its model\./, '첫 질문은 모델 정하기 질문으로 시작한다(시작 크기에서 빠진다)');
   assert.ok(text.includes('목표: 판 만들기'), '인계 글을 첫 질문에 넣는다');
   const title = fs.readFileSync(path.join(projDir, sid + '.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((o) => o.type === 'custom-title').pop().customTitle;
-  assert.strictEqual(title, '조아 대장 (continued)');
+  assert.strictEqual(title, '조아 대장 (2)', '넘길 때마다 끝 번호를 올린다(같은 이름이면 옛 탭을 가려 닫지 못한다)');
   const g = JSON.parse(fs.readFileSync(groupsFile(), 'utf8')).groups[0];
   assert.deepStrictEqual(Object.keys(g.members).sort(), [MATE, sid].sort(), '옛 세션 자리를 새 세션이 받는다');
   assert.strictEqual(g.members[sid].role, '대장');
@@ -212,10 +212,20 @@ test('넘기기: 복제가 실패하면 묻고, 고르면 예전처럼 요청 �
   assert.deepStrictEqual(fail[2][0], { modal: true }, '수십 초 기다린 끝의 실패도 확인 창으로');
 });
 
-test('보드 표의 제목 짝짓기는 "(continued)"·"(이어서)"를 떼고 본다', () => {
+test('보드 표의 제목 짝짓기는 "(n)"·"(continued)"·"(이어서)"를 떼고 본다', () => {
   assert.strictEqual(T.sameBoardTitle('조아 대장 (continued)'), '조아 대장');
   assert.strictEqual(T.sameBoardTitle('조아 대장 (이어서)'), '조아 대장');
+  assert.strictEqual(T.sameBoardTitle('조아 대장 (3)'), '조아 대장');
   assert.strictEqual(T.sameBoardTitle('조아 대장'), '조아 대장');
+  assert.strictEqual(T.sameBoardTitle('comibot-3'), 'comibot-3', '괄호 없는 끝 숫자는 이름의 일부');
+});
+
+test('넘긴 세션 이름: 끝 번호를 하나씩 올린다', () => {
+  assert.strictEqual(T.nextHandoffTitle('세션 워치타워'), '세션 워치타워 (2)');
+  assert.strictEqual(T.nextHandoffTitle('세션 워치타워 (이어서)'), '세션 워치타워 (2)', '예전 꼬리는 1번째로 본다');
+  assert.strictEqual(T.nextHandoffTitle('세션 워치타워 (2)'), '세션 워치타워 (3)');
+  assert.strictEqual(T.nextHandoffTitle('세션 워치타워 (9)'), '세션 워치타워 (10)');
+  assert.strictEqual(T.nextHandoffTitle('comibot-3'), 'comibot-3 (2)', '이름 끝 숫자는 건드리지 않는다');
 });
 
 test('돌고 있을지 모르는 백그라운드 작업: 끝 알림이 없는 12시간 안의 것만', () => {
