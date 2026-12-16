@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.59.1
+
+- Orchestration: the *Large:* line for a worker now says to hand the rest of its task to a new worker once the step it is on is done (not only after the whole task). Measured on one group, workers already took one task each, but a single big task grew a worker from about 32k to 120k to 260k.
+- `wt-orch help` tells the leader to split a big task into steps with one worker each, not to open workers' result files or logs to check their work (the leader's own reads were about four times the size of the reports it got), and to give a record-only task the facts it needs in its first message.
+
 ## 0.59.0
 
 - **Sessions whose background task was cut are now marked.** Reloading a window restarts the Claude sessions in it, and the background commands, monitors and agents they were running stop. Claude Code adds a note to each such session, but a session that was idle does not start a new turn for it, so it stays stopped until someone writes to it; a worker's test gate stood still overnight this way. Watchtower now shows *background task cut* in the session list, names the task in the tooltip, and shows one warning with *Open conversation* (under `notifyWaiting`). The mark goes away as soon as the session answers again. Tasks stopped on purpose are not marked.

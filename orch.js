@@ -534,6 +534,9 @@ How a leader should work:
     One task per worker: when its task is done, close it. Keep it only for a small follow-up on the same
     files that comes right away. Otherwise open a new worker and give it the handoff file. A worker that took
     several tasks grows as long as one big session, and the saving is gone.
+    One big task grows a worker the same way. Split it into steps (look into it, change it, check it on a test server,
+    write the record) and give each step to its own worker, passing the handoff file on. When a worker turns Large in
+    the middle of its task, let it finish the step it is on, then hand the rest to a new worker. Never cut a step in two.
     "wt-orch list" shows the conversation size of you and each worker (what every reply re-reads). When a conversation
     has grown 100k past its first reply, leader commands print a "Large:" line: close that worker after its task, or for yourself
     hand more work to workers and suggest /compact to the user when a piece of work is finished.
@@ -547,6 +550,11 @@ How a leader should work:
     how it was checked) and pass it on to the user; do not re-read the list or board to check it. Write there yourself only what only you know (the user's answers and decisions).
     To see the state, run one short filtered command (wt-orch list, or the project's list of open items)
     instead of reading whole boards.
+  - Do not check a worker's work by opening its result files, logs or scripts yourself: whatever you read is re-read
+    with every later reply of yours. Ask the worker for the lines you need, or give the check to a worker.
+  - A task that only writes a record (a release, a measurement) gets the facts it needs in its first message:
+    ids, times, the user's approval words and the paths of the result files. Then it does not search other
+    sessions' transcripts or long logs for them.
   - Before closing, make sure the worker wrote a handoff file (see below). Give that file to the next worker
     on the same topic under "Read first".
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
@@ -611,12 +619,12 @@ async function main(argv, env, home, io) {
     for (const wk of openWorkers(d0)) {
       const s = live0.get(wk.sid);
       const z = s ? convSize(wk.sid, s.cwd, home) : null;
-      if (z && z.large) out(`Large: ${nameNow(live0, wk)}'s conversation is ${sizeText(z)}; every reply re-reads all of it. When its current task is done, close it and give the next task to a new worker with the handoff file.`);
+      if (z && z.large) out(`Large: ${nameNow(live0, wk)}'s conversation is ${sizeText(z)}; every reply re-reads all of it. When the step it is on is done (not in the middle of one), have it write a handoff file and report, close it, and give the rest of its task or the next task to a new worker with the handoff file.`);
     }
     if (cmd !== 'list') {
       const mine = live0.get(me);
       const z = convSize(me, mine && mine.cwd, home);
-      if (z && z.large) out(`Large: your own conversation is ${sizeText(z)}. Give work to workers instead of doing it here; when a piece of work is finished and no worker is running, suggest /compact to the user with what comes next.`);
+      if (z && z.large) out(`Large: your own conversation is ${sizeText(z)}. Give work to workers instead of doing it here, and do not open result files or logs to check their work; when a piece of work is finished and no worker is running, suggest /compact to the user with what comes next.`);
     }
   }
 

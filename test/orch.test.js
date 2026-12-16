@@ -693,10 +693,12 @@ test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보�
   fs.appendFileSync(path.join(projDir, LEADER + '.jsonl'), usage(185000));
   r = await run(['list'], LEADER);
   assert.match(r.out, new RegExp("Large: " + orch.liveSessions(home).get(w.sid).name + "'s conversation is 190k / \\d+k \\(\\d+%\\)"), r.out);
+  assert.match(r.out, /When the step it is on is done \(not in the middle of one\), have it write a handoff file/, '일 중간이 아니라 단계 경계에서 바꾸라고 알린다');
   assert.match(r.out, /Your conversation: 185k \/ \d+k \(\d+%\), 60k at its first reply — large/);
   assert.doesNotMatch(r.out, /Large: your own/, 'list에서는 대장 크기를 Your conversation 줄로만 보인다');
   r = await run(['close', '없는 일꾼'], LEADER);
   assert.match(r.out, /Large: your own conversation is 185k/, '다른 대장 명령에는 대장 자신의 Large 줄');
+  assert.match(r.out, /do not open result files or logs to check their work/, '대장은 결과 파일을 직접 열지 말라고 알린다');
   assert.doesNotMatch((await run(['report', 'finished', 'x'], w.sid)).out, /Large/, '일꾼 명령에는 띄우지 않는다');
   // 권한 질문에서 사용자를 기다리는 일꾼은 대장 명령에 Waiting 줄
   for (const n of fs.readdirSync(sessDir)) {
