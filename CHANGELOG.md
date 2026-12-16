@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.0
+
+- **Sessions whose background task was cut are now marked.** Reloading a window restarts the Claude sessions in it, and the background commands, monitors and agents they were running stop. Claude Code adds a note to each such session, but a session that was idle does not start a new turn for it, so it stays stopped until someone writes to it; a worker's test gate stood still overnight this way. Watchtower now shows *background task cut* in the session list, names the task in the tooltip, and shows one warning with *Open conversation* (under `notifyWaiting`). The mark goes away as soon as the session answers again. Tasks stopped on purpose are not marked.
+
 ## 0.58.10
 
 - **Worktree workers start from the leader's current commit.** Claude Code makes a worktree from the remote default branch by default (`worktree.baseRef` "fresh"), so in a repository whose default branch is old, a worktree worker started on an old version and had to move itself, and the change list then showed hundreds of files. Watchtower now passes `worktree.baseRef: "head"` to the `claude -w` call it makes (only that call; your settings are not changed).

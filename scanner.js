@@ -200,6 +200,9 @@ const K_CUSTOM = B('"type":"custom-title"');
 const K_DERIVED = B('"type":"derived-from"');
 const K_AI = B('"type":"ai-title"');
 const K_USER = B('"type":"user"');
+// 창을 다시 불러오거나 Claude가 다시 시작돼 끊긴 백그라운드 작업(셸·Monitor·에이전트)의 알림
+const K_CUT = B('before the previous session ended');
+const K_TASKNOTE = B('"kind":"task-notification"');
 const K_STDOUT = B('"stdout"');
 const K_TS = B('"timestamp":"');
 const COMMIT_CMD_RE = /\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+(?:commit|merge|cherry-pick|revert|am|rebase)\b/;
@@ -414,6 +417,8 @@ function newFileState(d) {
     titleSearched: false,
     metaOnly: false, // 목록용 요약만 읽은 상태(변경 기록 없음)
     programmatic: false, // 프로그램이 돌린 세션(SDK). Claude Code 세션 목록에는 나오지 않는다
+    bgTools: [], // 최근 백그라운드로 시작한 도구 호출 [ID, 설명](끊김 알림에 작업 이름을 붙인다)
+    cut: null, // 끊긴 뒤 아직 답이 없는 백그라운드 작업 { ts: 마지막 끊김 알림 시각, what: [작업 설명] }
   };
 }
 
@@ -1418,6 +1423,25 @@ function handleLine(st, line, absOffset, headOnly) {
     return;
   }
 
+  // 끊긴 백그라운드 작업: 다시 시작된 세션은 이 알림만으로는 다시 움직이지 않는다(12-15에 쉬던 일꾼이 밤새 멈춤).
+  // 그 뒤 답(assistant 기록)이 생기면 세션이 알고 이어 간 것으로 본다
+  if (!headOnly && !st.sub) {
+    if (st.cut && line.indexOf(K_ASSISTANT) >= 0) {
+      if (recordTs(line, ri) > st.cut.ts) st.cut = null;
+    } else if (ri < 0 && len < 20000 && line.indexOf(K_CUT) >= 0 && line.indexOf(K_TASKNOTE) >= 0) {
+      let o = null;
+      try { o = JSON.parse(line.toString('utf8')); } catch { o = null; }
+      const text = o && o.type === 'user' && o.message && typeof o.message.content === 'string' ? o.message.content : '';
+      if (/<status>stopped<\/status>/.test(text)) {
+        const id = (/<tool-use-id>([^<]+)<\/tool-use-id>/.exec(text) || [])[1];
+        const hit = id ? (st.bgTools || []).find((b) => b[0] === id) : null;
+        const what = (hit && hit[1]) || ((/<summary>([\s\S]*?)<\/summary>/.exec(text) || [])[1] || '').trim().slice(0, 160);
+        const ts = Date.parse(o.timestamp) || st.mtimeMs;
+        st.cut = { ts: Math.max(ts, st.cut ? st.cut.ts : 0), what: (st.cut ? st.cut.what : []).concat(what ? [what] : []).slice(-5) };
+      }
+    }
+  }
+
   if (ri >= 0) {
     if (headOnly) return;
     const id = extractToolUseId(line);
@@ -1515,6 +1539,7 @@ function handleLine(st, line, absOffset, headOnly) {
     for (const x of c) {
       if (!x || x.type !== 'tool_use' || !x.id) continue;
       noteTool(st, { id: x.id, tool: String(x.name || ''), arg: summarizeInput(x.name, x.input), path: toolFilePath(x.name, x.input, o.cwd || st.cwd), ts, done: false });
+      if (x.input && (x.input.run_in_background || x.name === 'Monitor')) st.bgTools = (st.bgTools || []).concat([[x.id, String(x.input.description || x.name || '').slice(0, 120)]]).slice(-30);
       if (x.name === 'Bash') {
         const full = String((x.input && x.input.command) || '');
         st.pendingBash.set(x.id, { full, cmd: shortCmd(full), cwd: o.cwd || st.cwd, ts });
@@ -2611,6 +2636,7 @@ function createModel() {
         titleBefore: main.prevCustomTitle || null,
         aiTitle: main.aiTitle || null,
         logWrite: main.mtimeMs || 0,
+        cut: main.sub ? null : main.cut || null,
         ...state,
         activity,
         liveFiles,

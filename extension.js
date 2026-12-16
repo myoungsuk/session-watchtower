@@ -156,6 +156,9 @@ function fmtFor(ms) {
 // Claude Code가 ~/.claude/sessions/<pid>.json에 적는 status: busy·idle·waiting(waitingFor: permission prompt | input needed)
 // 색은 Claude 세션 목록과 같게: 작업 중 초록, 승인·답 기다림 파랑, 방금 끝남(Claude의 "안 읽음") 주황, 쉬는 중 회색
 const DONE_MS = 10 * 60 * 1000;
+// 끊긴 백그라운드 작업: 창을 다시 불러오는 등으로 세션이 다시 시작된 뒤 아직 답이 없다(작업 중이면 이미 움직이고 있으니 보이지 않는다)
+const cutOf = (s) => (s && s.alive && s.status !== 'busy' && s.cut && s.cut.ts ? s.cut : null);
+const CUT_ICON = () => new vscode.ThemeIcon('warning', new vscode.ThemeColor('charts.orange'));
 function stateOf(s) {
   const sinceShort = s.statusSince ? fmtFor(s.statusSince) : '';
   const since = sinceShort ? ' · ' + sinceShort : '';
@@ -255,6 +258,7 @@ function sessionTooltip(s, st) {
     s.title,
     L('Status: {0}', st.label) + (s.statusSince ? ' ' + L('(since {0})', fmtTime(s.statusSince, true)) : ''),
     now ? L('Now: {0}', now) : null,
+    cutOf(s) ? L('Background task cut when the session restarted ({0}) and no reply since: {1}. Ask the session to check it and carry on.', fmtTime(s.cut.ts, true), s.cut.what.join(', ') || '?') : null,
     s.pinned ? L("Loaded on request: changes from the last {0} of this session's work.", spanShort(cfg().lookbackHours)) : null,
     s.address ? L('Address: {0}', s.address) : null,
     s.cwd ? L('Folder: {0}', s.cwd) : null,
@@ -3201,8 +3205,8 @@ class Provider {
       const st = stateOf(s);
       // 설명은 파일 수 → 시간 순서. 상태는 앞의 그림이 보여 주므로 글자는 사용자가 할 일이 있는 "기다림"일 때만 붙인다(좁은 창에서 덜 잘리게)
       const nFiles = s.files.length === 1 ? L('1 file') : L('{0} files', s.files.length);
-      it.description = [s.agent === 'codex' ? 'Codex' : '', st.key === 'waiting' ? st.short : '', nFiles, st.time, st.note || ''].filter(Boolean).join(' · ');
-      it.iconPath = st.icon;
+      it.description = [s.agent === 'codex' ? 'Codex' : '', st.key === 'waiting' ? st.short : '', cutOf(s) ? L('background task cut') : '', nFiles, st.time, st.note || ''].filter(Boolean).join(' · ');
+      it.iconPath = cutOf(s) ? CUT_ICON() : st.icon;
       it.tooltip = sessionTooltip(s, st);
       it.contextValue = s.files.length ? 'session' : 'sessionEmpty';
       return it;
@@ -3341,7 +3345,7 @@ function sessionRow(s, tabs, team) {
       ? L('Click: open the Claude conversation · Buttons on the right: changed files / review all changes')
       : L('Session from another folder ({0}): click to open it in the VS Code window of that folder · Buttons on the right: changed files / review all changes', s.project);
   // 제목이 잘리지 않게 오른쪽에는 시간만(상태는 점 색). 사용자가 해야 할 일이 있는 "기다림"만 글자도 붙인다.
-  const meta = st.key === 'waiting' ? [st.short, st.time].filter(Boolean).join(' · ') : st.time;
+  const meta = [st.key === 'waiting' ? st.short : '', cutOf(s) ? L('background task cut') : '', st.time].filter(Boolean).join(' · ');
   const m = model.find((x) => x.sid === s.sid);
   const add = m ? m.files.reduce((a, f) => a + (f.add || 0), 0) : 0;
   const del = m ? m.files.reduce((a, f) => a + (f.del || 0), 0) : 0;
@@ -5236,7 +5240,7 @@ function onWorkerMessage(m) {
   }
   // 달라진 것이 없다는 답("same")에도 확인한다: 기다림이 이어지는지, 조용한 지 얼마나 됐는지는 시간이 지나야 알 수 있다
   checkWaiting(statusSessions);
-  if (m.type === 'result' || m.type === 'same') checkStuck(raw.filter((s) => s.alive)); // 방금 기록을 읽은 결과로만 판단한다
+  if (m.type === 'result' || m.type === 'same') { checkStuck(raw.filter((s) => s.alive)); checkCut(raw.filter((s) => s.alive)); } // 방금 기록을 읽은 결과로만 판단한다
   if (pending) {
     const p = pending;
     pending = null;
@@ -5308,6 +5312,20 @@ function checkWaiting(list) {
     Promise.resolve(vscode.window.showInformationMessage(L('"{0}" is waiting for you: {1}', s.title, what), open)).then((pick) => { if (pick === open) openClaudeSession(s.sid); });
   }
   for (const sid of [...waitingSeen.keys()]) if (!now.has(sid)) waitingSeen.delete(sid);
+}
+
+// 끊긴 백그라운드 작업이 있는데 그 뒤 답이 없는 세션을 한 번 알린다(끊김마다 한 번). 이 알림 없이 쉬던 일꾼이 밤새 멈춘 일이 있다(12-15)
+const cutSeen = new Map(); // 세션 → 알린 끊김 시각
+function checkCut(list) {
+  if (!cfg().notifyWaiting) { cutSeen.clear(); return; }
+  for (const s of list) {
+    const cut = inWorkspace(s) ? cutOf(s) : null;
+    if (!cut) { cutSeen.delete(s.sid); continue; }
+    if (cutSeen.get(s.sid) === cut.ts) continue;
+    cutSeen.set(s.sid, cut.ts);
+    const open = L('Open conversation');
+    Promise.resolve(vscode.window.showWarningMessage(L('"{0}" had a background task cut when its session restarted, and has not answered since: {1}', s.title, cut.what.join(', ') || '?'), open)).then((pick) => { if (pick === open) openClaudeSession(s.sid); });
+  }
 }
 
 // 작업 중인데 한참 동안 새 기록이 없는 세션(멈췄을 수 있다)을 한 번 알린다. 기록이 다시 생기면 다음에 또 알릴 수 있다
