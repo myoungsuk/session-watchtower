@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.6
+
+- Other warnings that answer something you just did also show as a dialog in the middle of the window: renaming a session, sharing a conversation, making a memo file, opening a file, starting a session, the lead wake-up hook, the phone board link, and the MCP switches. Warnings that come up on their own (two sessions changed the same file, a background task was cut, a session looks stuck, the deploy role moved) and errors from saving shared state stay in the corner, so they do not interrupt you while you work.
+
 ## 0.62.5
 
 - When a hand-off is refused (the session is working, orchestration is on, and so on) or fails (the note could not be written, the new session could not start), the reason now shows in a dialog in the middle of the window. A corner notification hid itself in the notification center after a few seconds and was easy to miss. The progress notification and success messages stay in the corner.

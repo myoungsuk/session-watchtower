@@ -598,7 +598,7 @@ async function renameSession(arg) {
     if (!ok) throw new Error(L('the session log is being written right now; try again in a moment'));
     fs.appendFileSync(file, JSON.stringify({ type: 'custom-title', sessionId: sid, customTitle: title }) + '\n');
   } catch (e) {
-    vscode.window.showWarningMessage(L('Could not rename the session: {0}', String((e && e.message) || e)));
+    vscode.window.showWarningMessage(L('Could not rename the session: {0}', String((e && e.message) || e)), { modal: true });
     return false;
   }
   s.title = title; // 다음 읽기 전에도 바로 보이게
@@ -652,7 +652,7 @@ async function renameCodexSession(s, sid, title) {
   if (!r.ok) {
     vscode.window.showWarningMessage(r.reason === 'missing'
       ? L('Could not rename the Codex session: the Codex program was not found. Install the Codex extension or the codex CLI, or rename it in Codex.')
-      : L('Could not rename the session: {0}', r.message));
+      : L('Could not rename the session: {0}', r.message), { modal: true });
     return false;
   }
   s.title = title; // 다음 읽기 전에도 바로 보이게
@@ -724,7 +724,7 @@ async function shareConversation(sid) {
     fs.writeFileSync(file, out.join('\n').replace(/\n{3,}/g, '\n\n') + '\n', { mode: 0o600 });
     fs.chmodSync(file, 0o600); // 전에 만든 파일은 mode가 바뀌지 않는다
   } catch (e) {
-    vscode.window.showWarningMessage(L('Could not write the conversation file: {0}', String((e && e.message) || e)));
+    vscode.window.showWarningMessage(L('Could not write the conversation file: {0}', String((e && e.message) || e)), { modal: true });
     return '';
   }
   const text = L('Please read the conversation of the session "{0}" in this file: {1}', title, file);
@@ -2522,7 +2522,7 @@ async function newMemo(id) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!fs.existsSync(file)) fs.writeFileSync(file, memoTemplate(g));
   } catch (e) {
-    vscode.window.showWarningMessage(L('Could not create the memo file: {0}', String((e && e.message) || e)));
+    vscode.window.showWarningMessage(L('Could not create the memo file: {0}', String((e && e.message) || e)), { modal: true });
     return;
   }
   updateGroups((d) => { const t = d.groups.find((x) => x.id === id); if (!t) return false; t.memo = file; });
@@ -2560,7 +2560,7 @@ function openHandoffFile(id, file) {
   const d = orch.readLedger(lead, HOME);
   const known = new Set([...d.workers.map((w) => w.handoff), ...d.tasks.map((t) => t.handoff)].filter(Boolean));
   if (!known.has(file)) return;
-  Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', file)));
+  Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', file), { modal: true }));
 }
 
 // 보드의 ✕: 잘못 눌러 대장·일꾼이 그룹에서 빠지지 않게 먼저 묻는다(세션은 닫지 않는다)
@@ -2634,7 +2634,7 @@ async function openGroupBoard(id) {
     else if (m.type === 'unlinkMemo') unlinkMemo(g.id);
     else if (m.type === 'linkTasks') linkTasks(g.id);
     else if (m.type === 'unlinkTasks') unlinkTasks(g.id);
-    else if (m.type === 'openTasks') { const cur = groupById(g.id); if (cur && cur.tasks) Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(cur.tasks))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', cur.tasks))); }
+    else if (m.type === 'openTasks') { const cur = groupById(g.id); if (cur && cur.tasks) Promise.resolve(vscode.commands.executeCommand('vscode.open', vscode.Uri.file(cur.tasks))).catch(() => vscode.window.showWarningMessage(L('The file cannot be opened: {0}', cur.tasks), { modal: true })); }
     else if (m.type === 'openMemo') { const cur = groupById(g.id); if (cur && cur.memo) vscode.window.showTextDocument(vscode.Uri.file(cur.memo)); }
     else if (m.type === 'refresh') { dirtyMemo.clear(); refreshSaid(g.id, true); postBoard(g.id); }
     else if (m.type === 'copyBoard' && b.lastPayload && !b.lastPayload.gone) {
@@ -4293,7 +4293,7 @@ async function newClaudeSession() {
     try {
       await vscode.commands.executeCommand('claude-vscode.newConversation');
     } catch {
-      vscode.window.showWarningMessage(L('Could not open the Claude conversation: {0}', String((e && e.message) || e)));
+      vscode.window.showWarningMessage(L('Could not open the Claude conversation: {0}', String((e && e.message) || e)), { modal: true });
     }
   }
 }
@@ -4421,7 +4421,7 @@ async function newClaudeSessionWithModel() {
   const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting a {0} session…', pick.v ? pick.label : model) },
     () => createModelSession(model, title, folder));
   if (made.error) {
-    vscode.window.showWarningMessage(L('Could not start the session: {0}', made.error));
+    vscode.window.showWarningMessage(L('Could not start the session: {0}', made.error), { modal: true });
     return undefined;
   }
   const sid = made.sid;
@@ -4758,7 +4758,7 @@ async function toggleWakeHook(ask) {
   const pick = await vscode.window.showInformationMessage(has ? L('The lead wake-up hook is on for this folder. Remove it?') : what, ...(has ? [remove] : [add]));
   if (!pick) return undefined;
   const r = await setWakeHook(folder, !has);
-  if (r && r.error) return vscode.window.showWarningMessage(r.error);
+  if (r && r.error) return vscode.window.showWarningMessage(r.error, { modal: true });
   if (r && r.excluded) vscode.window.showInformationMessage(L('The lead wake-up hook is on for this folder. So that git does not commit it, {0} now has a line for .claude/settings.local.json.', r.excluded));
   else vscode.window.setStatusBarMessage(has ? L('The lead wake-up hook is off for this folder.') : L('The lead wake-up hook is on for this folder.'), 5000);
   return undefined;
@@ -5866,13 +5866,13 @@ async function phoneBoardPair() {
     // 처음 쓰는 사람도 알 수 있게: 무엇인지, 무엇이 필요한지, 더 읽을 곳
     const more = L('How it works');
     const b = await vscode.window.showWarningMessage(L('No phone board is running on this computer (checked port {0}). Start the board first.', (phoneboard.localRun() ? [phoneboard.localRun().port] : cfg().phoneBoardPorts).join(', '))
-      + ' ' + L('The phone board is a separate program (session-board) that shows these sessions, their changed files and conversations in your phone\'s browser; this extension only finds it and makes the link.'), more);
+      + ' ' + L('The phone board is a separate program (session-board) that shows these sessions, their changed files and conversations in your phone\'s browser; this extension only finds it and makes the link.'), { modal: true }, more);
     if (b === more) vscode.env.openExternal(vscode.Uri.parse(README_PHONE));
     return;
   }
   const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Making a link for your phone…') }, () => phoneboard.pair(folder));
   if (!r.ok) {
-    vscode.window.showWarningMessage(r.err === 'timeout' ? L('The phone board did not answer in time. Try again.') : L('Could not make a link. Run "node cli.js pair" in {0} to see why.', folder));
+    vscode.window.showWarningMessage(r.err === 'timeout' ? L('The phone board did not answer in time. Try again.') : L('Could not make a link. Run "node cli.js pair" in {0} to see why.', folder), { modal: true });
     return;
   }
   const port = (boards.find((x) => x.local) || boards[0]).port;
@@ -5932,7 +5932,7 @@ async function explainBoardProblem(st) {
       : st === 'local' ? L('A phone board already runs on port {0} on this computer, but its folder is not known. Set phoneBoard.folder, or stop that board.', port)
         : L('The phone board could not start: {0}', boardHost ? boardHost.detail() || st : st);
   const open = L('Open the setting');
-  const b = await vscode.window.showWarningMessage(msg, open);
+  const b = await vscode.window.showWarningMessage(msg, { modal: true }, open);
   if (b === open) vscode.commands.executeCommand('workbench.action.openSettings', CFG + '.phoneBoard.' + (st === 'local' ? 'folder' : 'port'));
   return undefined;
 }
@@ -5963,7 +5963,7 @@ const pad2 = (n) => String(n).padStart(2, '0');
 async function pairBuiltIn(run) {
   const boards = await refreshPhoneBoards(true);
   let made;
-  try { made = boardhost.pairCode(builtInDir()); } catch (e) { vscode.window.showWarningMessage(L('Could not make a link: {0}', String((e && e.message) || e))); return undefined; }
+  try { made = boardhost.pairCode(builtInDir()); } catch (e) { vscode.window.showWarningMessage(L('Could not make a link: {0}', String((e && e.message) || e)), { modal: true }); return undefined; }
   const ts = await phoneboard.tailscaleState(run.port);
   const base = ts.base || `http://127.0.0.1:${run.port}`;
   const t = new Date(made.exp);
@@ -5998,7 +5998,7 @@ async function phoneBoardOpen() {
   if (!folder) return phoneBoardPair(); // 보드 폴더를 모르면 고르는 안내부터
   const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Connecting this browser to the phone board…') }, () => phoneboard.pair(folder));
   if (!r.ok) {
-    vscode.window.showWarningMessage(r.err === 'timeout' ? L('The phone board did not answer in time. Try again.') : L('Could not make a link. Run "node cli.js pair" in {0} to see why.', folder));
+    vscode.window.showWarningMessage(r.err === 'timeout' ? L('The phone board did not answer in time. Try again.') : L('Could not make a link. Run "node cli.js pair" in {0} to see why.', folder), { modal: true });
     return undefined;
   }
   // 연 주소와 같은 곳으로 코드를 보낸다(쿠키가 그 주소에 남아야 다음부터 바로 들어간다). 코드는 한 번 쓰면 없어지고 저장하지 않는다
@@ -6344,7 +6344,7 @@ async function mcpToggleCodex(name, off) {
       inline: L('This server is written on one line in config.toml; change it there.'),
       missing: L('{0} is no longer in ~/.codex/config.toml.', short),
       read: L('Could not read ~/.codex/config.toml, so nothing was changed.'),
-    }[r.reason] || L('Could not save ~/.codex/config.toml, so nothing was changed.'));
+    }[r.reason] || L('Could not save ~/.codex/config.toml, so nothing was changed.'), { modal: true });
     return;
   }
   mcpLast = { name, off: !!off, folder: mcpFolder() };
@@ -6352,7 +6352,7 @@ async function mcpToggleCodex(name, off) {
   mcpIntent.set(name, seq);
   postMcp();
   setTimeout(() => {
-    if (mcpIntent.get(name) === seq && mcp.codexEnabled(short) !== !off) vscode.window.showWarningMessage(L('The change to {0} did not stay: another program rewrote ~/.codex/config.toml. Try again.', short));
+    if (mcpIntent.get(name) === seq && mcp.codexEnabled(short) !== !off) vscode.window.showWarningMessage(L('The change to {0} did not stay: another program rewrote ~/.codex/config.toml. Try again.', short), { modal: true });
     postMcp();
   }, MCP_VERIFY_MS);
   const undo = L('Undo');
@@ -6376,7 +6376,7 @@ async function mcpToggle(name, off) {
       noProject: L('Start Claude Code in this folder once; after that the switches work.'),
       read: L('Could not read ~/.claude.json, so nothing was changed.'),
     }[r.reason] || L('Could not save ~/.claude.json, so nothing was changed.');
-    vscode.window.showWarningMessage(msg);
+    vscode.window.showWarningMessage(msg, { modal: true });
     return;
   }
   mcpLast = { name, off: !!off, folder };
@@ -6385,7 +6385,7 @@ async function mcpToggle(name, off) {
   postMcp();
   // 저장한 뒤 잠시 있다가 다시 읽어, 다른 프로그램이 덮어쓰지 않았는지 본다(그사이 같은 서버를 또 바꿨으면 보지 않는다)
   setTimeout(() => {
-    if (mcpIntent.get(name) === seq && mcp.isDisabled(folder, name) !== !!off) vscode.window.showWarningMessage(L('The change to {0} did not stay: another program rewrote ~/.claude.json. Try again.', name));
+    if (mcpIntent.get(name) === seq && mcp.isDisabled(folder, name) !== !!off) vscode.window.showWarningMessage(L('The change to {0} did not stay: another program rewrote ~/.claude.json. Try again.', name), { modal: true });
     postMcp();
   }, MCP_VERIFY_MS);
   const undo = L('Undo');

@@ -228,7 +228,7 @@ test('확장: 보드가 켜져 있으면 세션 창에 단추, 누르면 QR·코
   while (Date.now() < until3 && !stub.calls.some((c) => c[0] === 'warn')) await sleep(50);
   assert.match(stub.calls.find((c) => c[0] === 'warn')[1], /No phone board is running on this computer/);
   assert.match(stub.calls.find((c) => c[0] === 'warn')[1], /a separate program \(session-board\)/, '보드가 없을 때 무엇인지 알려 준다');
-  assert.deepStrictEqual(stub.calls.find((c) => c[0] === 'warn')[2], ['How it works']);
+  assert.deepStrictEqual(stub.calls.find((c) => c[0] === 'warn')[2], [{ modal: true }, 'How it works'], '누른 데 대한 경고는 확인 창(0.62.6)');
   assert.strictEqual(web.lastPayload().phone, '');
   ext.deactivate();
 });
