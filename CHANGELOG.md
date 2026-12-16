@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.5
+
+- When a hand-off is refused (the session is working, orchestration is on, and so on) or fails (the note could not be written, the new session could not start), the reason now shows in a dialog in the middle of the window. A corner notification hid itself in the notification center after a few seconds and was easy to miss. The progress notification and success messages stay in the corner.
+
 ## 0.62.4
 
 - The *Writing the handoff note* notification counts the seconds since it started, so a slow copy (it rereads the whole conversation, often 30 to 60 seconds) is easy to tell from a stuck one.

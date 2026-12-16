@@ -4479,8 +4479,9 @@ function handoffSetupPrompt(s, note, noteFile) {
 async function startHandoff(sid) {
   const s = sessionBySid(sid);
   const why = handoffBlock(s, groupOfSession(sid), openWorkerSids());
-  if (why) return vscode.window.showWarningMessage(why);
-  if (!s.file) return vscode.window.showWarningMessage(L('Could not find the conversation log of "{0}".', s.title));
+  // 넘기기의 거절·실패는 가운데 확인 창으로: 오른쪽 아래 알림은 몇 초 뒤 알림 센터로 숨어 못 보고 지나친다(사용자 12-16)
+  if (why) return vscode.window.showWarningMessage(why, { modal: true });
+  if (!s.file) return vscode.window.showWarningMessage(L('Could not find the conversation log of "{0}".', s.title), { modal: true });
   const ask = handoffAsk(s);
   if (ask && (await vscode.window.showWarningMessage(ask, { modal: true }, L('Hand off anyway'))) !== L('Hand off anyway')) return undefined;
   // 돌고 있을지 모르는 백그라운드 작업: 새 세션은 그 작업도 끝 알림도 받지 못한다
@@ -4496,9 +4497,9 @@ async function startHandoff(sid) {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(dir, 0o700);
-  } catch (e) { return vscode.window.showWarningMessage(L('Could not prepare the handoff folder: {0}', String((e && e.message) || e))); }
+  } catch (e) { return vscode.window.showWarningMessage(L('Could not prepare the handoff folder: {0}', String((e && e.message) || e)), { modal: true }); }
   if (handoffWaits.has(sid)) handoffWaits.get(sid)();
-  if (handoffForks.has(sid)) return vscode.window.showInformationMessage(L('The handoff note of "{0}" is already being written.', s.title));
+  if (handoffForks.has(sid)) return vscode.window.showInformationMessage(L('The handoff note of "{0}" is already being written.', s.title), { modal: true });
   handoffForks.add(sid);
   let got;
   try {
@@ -4514,7 +4515,7 @@ async function startHandoff(sid) {
   } finally { handoffForks.delete(sid); }
   if (got.note) return finishHandoff(s, note);
   const copy = L('Copy the request instead');
-  const pick = await vscode.window.showWarningMessage(L('Could not write the handoff note by itself: {0}', got.error), copy);
+  const pick = await vscode.window.showWarningMessage(L('Could not write the handoff note by itself: {0}', got.error), { modal: true }, copy);
   if (pick !== copy) return undefined;
   const since = Date.now() - 1000;
   await vscode.env.clipboard.writeText(handoffRequest(s, note));
@@ -4569,13 +4570,13 @@ function handoffModel(s) {
 async function finishHandoff(old, noteFile) {
   let note = '';
   try { note = fs.readFileSync(noteFile, 'utf8').trim(); } catch { /* 아래에서 알린다 */ }
-  if (!note) return vscode.window.showWarningMessage(L('The handoff file {0} is empty or unreadable.', noteFile));
+  if (!note) return vscode.window.showWarningMessage(L('The handoff file {0} is empty or unreadable.', noteFile), { modal: true });
   const s = sessionBySid(old.sid) || old;
   const model = handoffModel(s);
   const title = sameBoardTitle(s.title) + L(' (continued)');
   const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting the new session for "{0}"…', s.title) },
     () => createModelSession(model, title, s.cwd || mcpFolder(), '', handoffSetupPrompt(s, note, noteFile)));
-  if (made.error) return vscode.window.showWarningMessage(L('Could not start the new session: {0}. The handoff file stays at {1}.', made.error, noteFile));
+  if (made.error) return vscode.window.showWarningMessage(L('Could not start the new session: {0}. The handoff file stays at {1}.', made.error, noteFile), { modal: true });
   // 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다(옛 세션은 그룹에서 빠지고 목록에는 남는다)
   updateGroups((d) => {
     const g = d.groups.find((x) => x.members[s.sid]);

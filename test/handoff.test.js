@@ -133,6 +133,11 @@ test('오케스트레이션이 켜진 그룹의 대장·대장이 연 일꾼 줄
     const r = await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === false && x; }, '단추가 빠진 대장 줄');
     assert.ok(r.gauge, '막대는 그대로');
     assert.match(r.tip, /orchestration on/);
+    // 그래도 눌렸으면(단추가 빠지기 전) 거절은 가운데 확인 창으로: 오른쪽 아래 알림은 곧 알림 센터로 숨어 못 보고 지나친다(0.62.5)
+    stub.calls.length = 0;
+    web.send({ type: 'handoff', sid: OLD });
+    const w = await waitFor(() => stub.calls.find((c) => c[0] === 'warn' && /orchestration/.test(c[1])), '거절 알림');
+    assert.deepStrictEqual(w[2][0], { modal: true }, '거절은 확인 창');
   } finally { fs.writeFileSync(groupsFile(), before); }
   await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === true; }, '스위치를 끄면 단추가 돌아온다');
   // 다른 대장이 연 일꾼으로 적힌 세션
@@ -202,7 +207,9 @@ test('넘기기: 복제가 실패하면 묻고, 고르면 예전처럼 요청 �
   await waitFor(() => stub.calls.find((c) => c[0] === 'claude-vscode.editor.open' && c[1] !== OLD), '새 세션 열기');
   fs.rmSync(forkFail, { force: true });
   stub.state.answer = null;
-  assert.ok(stub.calls.some((c) => c[0] === 'warn' && /Session not found/.test(c[1])), '실패 까닭을 보인다');
+  const fail = stub.calls.find((c) => c[0] === 'warn' && /Session not found/.test(c[1]));
+  assert.ok(fail, '실패 까닭을 보인다');
+  assert.deepStrictEqual(fail[2][0], { modal: true }, '수십 초 기다린 끝의 실패도 확인 창으로');
 });
 
 test('보드 표의 제목 짝짓기는 "(continued)"·"(이어서)"를 떼고 본다', () => {
