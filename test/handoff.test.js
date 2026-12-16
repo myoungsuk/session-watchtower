@@ -103,6 +103,8 @@ test('줄에 크기 막대·식음·넘기기 단추 정보가 실린다', async
   assert.strictEqual(r.ctx.start, 80000);
   assert.strictEqual(r.cold, true);
   assert.strictEqual(r.handoff, true);
+  // 막대는 셋째 줄에 따로: 글은 '크기 · 시작보다 +늘어난 양'(0.61.0, 이 시험은 영어 화면)
+  assert.match(r.gauge.text, /^\d+k · \+\d+k since start$/, '막대 글: ' + r.gauge.text);
 });
 
 test('넘기기: 요청 글 → 인계 파일 → 같은 모델 새 세션, 그룹 자리와 대장 지위를 옮긴다', async () => {

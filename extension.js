@@ -2156,7 +2156,7 @@ async function boardPayload(id) {
         const z = s && s.alive ? contextGauge(ctxOf(s)) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
         const zz = z ? orch.convSize(w.sid, (live.get(w.sid) || {}).cwd, HOME) : null; // 첫 답보다 10만 넘게 커졌는지(대장의 Large 줄과 같은 기준)
         const t = tokOf(w.sid);
-        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', tok: tokText(t), tokTip: t ? tokensTip(t) : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), st: s ? stateOf(s).key : 'off', gauge: z && !z.compacted && !z.estimated ? gaugeBar(z) : null, size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', tok: tokText(t), tokTip: t ? tokensTip(t) : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
     };
     // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)
@@ -2170,7 +2170,7 @@ async function boardPayload(id) {
       const n = d.tasks.filter((x) => x.worker === sid).length;
       return { tok: tokText(t), tokTip: tokensTip(t) + (n > 1 ? '\n' + L('This worker did {0} tasks; the tokens are for all of them.', n) : '') };
     };
-    const card = (t) => ({ ...cardTok(t.worker), n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (t.noReport ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
+    const card = (t) => ({ ...cardTok(t.worker), wsid: t.worker || '', n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (t.noReport ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
     const past = (t) => (t.status === 'done' || t.status === 'failed') && !((t.checked || 0) >= today0.getTime());
     ledger.tasks = d.tasks.filter((t) => !past(t)).reverse().map(card);
     ledger.old = d.tasks.filter(past).slice(-20).reverse().map(card);
@@ -2742,7 +2742,6 @@ function boardHtml(webview) {
   .item .ttl { font-weight: 600; overflow-wrap: anywhere; }
   .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
   .item .sub.stall { color: var(--vscode-editorWarning-foreground, #cca700); }
-  .wk .wsize.big { color: var(--vscode-editorWarning-foreground, #cca700); }
   .item .tn { font-size: 11.5px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .mk { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
@@ -2759,8 +2758,24 @@ function boardHtml(webview) {
   .stale { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, transparent); font-size: 12.5px; }
   .stale button { margin-left: auto; }
   details.more > summary { cursor: pointer; color: var(--vscode-descriptionForeground); font-size: 12.5px; padding: 4px 2px; }
-  .wlist { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
-  .wk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); max-width: 100%; }
+  /* 일꾼 레인: 왼쪽 띠 색은 그 일꾼 세션의 상태(보드 점과 같은 색) */
+  .lane { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; overflow: hidden; }
+  .lane.st-busy { --band: var(--run); } .lane.st-waiting { --band: var(--bad); } .lane.st-done { --band: var(--ok); }
+  .lane.st-idle, .lane.st-alive { --band: color-mix(in srgb, var(--vscode-descriptionForeground) 45%, transparent); }
+  .lw { flex: 0 0 230px; box-sizing: border-box; min-width: 0; padding: 7px 10px 7px 14px; background: var(--panel); border-right: 1px solid var(--line); font-size: 12px; box-shadow: inset 4px 0 0 var(--band, transparent); }
+  .lwn { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+  .lwn .title, .lwn b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lwm { margin-top: 2px; }
+  .lwg { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; font-size: 11.5px; }
+  .lwg .gauge { flex: 1 1 40px; min-width: 30px; max-width: 70px; }
+  .lt { flex: 1 1 260px; min-width: 0; padding: 2px 8px; }
+  .lt:empty { display: none; }
+  .lt .who { display: none; } /* 레인 왼쪽에 일꾼 이름이 있어 할 일마다 붙는 이름 칩은 뺀다 */
+  .gauge { flex: 0 0 70px; position: relative; height: 5px; border-radius: 3px; overflow: hidden; background: linear-gradient(90deg, transparent calc(33.3% - 1px), var(--vscode-editor-background) calc(33.3% - 1px) 33.3%, transparent 33.3% calc(66.6% - 1px), var(--vscode-editor-background) calc(66.6% - 1px) 66.6%, transparent 66.6%), var(--line); }
+  .gauge i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--vscode-charts-green); }
+  .gauge.mid i { background: var(--vscode-charts-yellow); } .gauge.hi i { background: var(--vscode-charts-red); }
+  .gtext { font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+  .gtext.mid { color: var(--vscode-charts-yellow); } .gtext.hi { color: var(--vscode-charts-red); }
   .oldtasks > summary { cursor: pointer; margin: 6px 0 2px; color: var(--vscode-descriptionForeground); font-size: 12px; }
   .hf { cursor: pointer; font-family: var(--vscode-editor-font-family); font-size: 12px; color: var(--vscode-textLink-foreground); white-space: nowrap; }
   .hf:hover { text-decoration: underline; }
@@ -2995,12 +3010,25 @@ function boardHtml(webview) {
           + (t.result || t.handoff ? '<div class="sub">' + esc(t.result) + (t.handoff ? (t.result ? ' · ' : '') + esc(S.handoff) + ' ' + hf(t.handoff, t.handoffShown) : '') + '</div>' : '')
           + '</div><span class="tn">#' + esc(t.n) + (t.at ? ' · ' + esc(t.at) : '') + (t.tok ? ' · <span title="' + esc(t.tokTip) + '">' + esc(t.tok) + '</span>' : '') + '</span></div>';
         const wks = L0.workers.filter((w) => whoOk(w.name));
-        if (wks.length) h += '<div class="wlist">' + wks.map((w) => '<span class="wk">'
-          + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : '<b>' + esc(w.name) + '</b>')
-          + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '<span class="muted">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + '</span>'
-          + (w.size ? '<span class="' + (w.big ? 'wsize big' : 'wsize muted') + '" title="' + esc(w.sizeTip) + '">' + (w.big ? '⚠ ' : '') + esc(w.size) + '</span>' : '') + (w.tok ? '<span class="wsize muted" title="' + esc(w.tokTip) + '">' + esc(w.tok) + '</span>' : '') + hf(w.handoff, w.handoffShown) + '</span>').join('') + '</div>';
+        const shown = L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who));
+        // 일꾼마다 한 줄(레인): 왼쪽은 일꾼(이름·모델·상태·토큰·대화 크기 막대), 오른쪽은 그 일꾼이 맡은 일(0.61.0).
+        // 넘기기 단추는 두지 않는다: 대장이 연 일꾼은 대장이 Large 줄을 보고 새 일꾼으로 바꾼다(넘기기는 대장 장부와 어긋나 막혀 있다)
+        const lane = (w) => {
+          const mine = shown.filter((t) => t.wsid === w.sid);
+          return '<div class="lane st-' + esc(w.st) + '"><div class="lw"><div class="lwn">'
+            + (w.canOpen ? '<span class="title" data-act="open" data-sid="' + esc(w.sid) + '" title="' + esc(S.openTip) + '">' + esc(w.name) + '</span>' : '<b>' + esc(w.name) + '</b>')
+            + (w.role ? '<span class="role plain">' + esc(w.role) + '</span>' : '') + '</div>'
+            + '<div class="muted lwm">' + esc([w.model, w.state].filter(Boolean).join(' · ')) + (w.tok ? ' · <span title="' + esc(w.tokTip) + '">' + esc(w.tok) + '</span>' : '') + '</div>'
+            + (w.gauge ? '<div class="lwg" title="' + esc(w.sizeTip) + '"><span class="gauge ' + esc(w.gauge.level) + '"><i style="width:' + Number(w.gauge.w) + '%"></i></span><span class="gtext ' + esc(w.gauge.level) + '">' + (w.big ? '⚠ ' : '') + esc(w.gauge.text) + '</span></div>'
+              : w.size ? '<div class="lwg muted" title="' + esc(w.sizeTip) + '">' + esc(w.size) + '</div>' : '')
+            + (w.handoff ? '<div>' + hf(w.handoff, w.handoffShown) + '</div>' : '')
+            + '</div><div class="lt">' + mine.map(item).join('') + '</div></div>';
+        };
+        if (wks.length) h += wks.map(lane).join('');
         else if (!L0.workers.length) h += '<div class="muted">' + esc(S.noOpenWorkers) + '</div>';
-        for (const t of L0.tasks.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who))) h += item(t);
+        // 열린 일꾼이 없는 일(닫힌 일꾼·사람이 맡은 일)은 레인 아래에 그대로. 오늘 끝난 일은 펼쳐 두고 그 전 일만 아래에서 접는다(지금 규칙)
+        const inLane = new Set(wks.map((w) => w.sid));
+        for (const t of shown.filter((x) => !inLane.has(x.wsid))) h += item(t);
         const olds = L0.old.filter((x) => whoOk(x.who) && has(x.title, x.result, x.who));
         if (olds.length) h += '<details class="oldtasks"><summary>' + esc(String(S.oldTasks).replace('{0}', L0.oldTotal)) + '</summary>' + olds.map(item).join('') + '</details>';
       }
@@ -3348,6 +3376,13 @@ function onTabsChanged() {
   if (tabTimer.unref) tabTimer.unref();
 }
 
+// 막대의 길이와 글(옆 창 줄과 보드 일꾼 레인이 같이 쓴다). 칸 끝은 첫 답보다 +150k(눈금 +50k·+100k), 첫 답을 모르면 자동 압축 기준의 %
+function gaugeBar(ctx) {
+  const k = (x) => Math.round(x / 1000) + 'k';
+  const grow = ctx.grow != null ? Math.max(0, ctx.grow) : null;
+  return { level: ctx.level, w: Math.min(100, grow != null ? Math.round(grow / 1500) : ctx.pct), text: grow != null ? L('{0} · +{1} since start', k(ctx.used), k(grow)) : k(ctx.used) + ' (' + ctx.pct + '%)' };
+}
+
 function sessionRow(s, tabs, team) {
   const st = stateOf(s);
   const codex = s.agent === 'codex';
@@ -3357,7 +3392,7 @@ function sessionRow(s, tabs, team) {
     : canOpen
       ? L('Click: open the Claude conversation · Buttons on the right: changed files / review all changes')
       : L('Session from another folder ({0}): click to open it in the VS Code window of that folder · Buttons on the right: changed files / review all changes', s.project);
-  // 제목이 잘리지 않게 오른쪽에는 시간만(상태는 점 색). 사용자가 해야 할 일이 있는 "기다림"만 글자도 붙인다.
+  // 제목이 잘리지 않게 오른쪽에는 시간만(상태는 왼쪽 띠 색). 사용자가 해야 할 일이 있는 "기다림"만 글자도 붙인다.
   const meta = [st.key === 'waiting' ? st.short : '', cutOf(s) ? L('background task cut') : '', st.time].filter(Boolean).join(' · ');
   const m = model.find((x) => x.sid === s.sid);
   const add = m ? m.files.reduce((a, f) => a + (f.add || 0), 0) : 0;
@@ -3370,10 +3405,7 @@ function sessionRow(s, tabs, team) {
   const ctx = cfg().contextSize ? contextGauge(ctxOf(s)) : null; // 설정 contextSize를 끄면 상태 표시줄의 대화 크기도 줄 설명의 크기도 없다
   const cold = coldOf(s, ctx);
   // 줄 막대: 넘길 만큼 커졌거나(노랑·빨강) 식은 세션만. 칸 끝은 첫 답보다 +150k(눈금 +50k·+100k), 첫 답을 모르면 자동 압축 기준의 %
-  const k = (x) => Math.round(x / 1000) + 'k';
-  const gauge = s.alive && ctx && !ctx.compacted && !ctx.estimated && (ctx.level !== 'lo' || cold)
-    ? { level: ctx.level, w: Math.min(100, ctx.grow != null ? Math.round(Math.max(0, ctx.grow) / 1500) : ctx.pct), text: ctx.grow != null ? k(ctx.used) + ' (+' + k(Math.max(0, ctx.grow)) + ')' : k(ctx.used) + ' (' + ctx.pct + '%)' }
-    : null;
+  const gauge = s.alive && ctx && !ctx.compacted && !ctx.estimated && (ctx.level !== 'lo' || cold) ? gaugeBar(ctx) : null;
   return {
     team: team ? team.id : '', role, roleFromBoard, lead,
     sid: s.sid, title: s.title, state: st.key, meta, tip: (tab ? L('Shown in a tab right now') + '\n' : '') + sessionTooltip(s, st) + (ctx ? '\n' + ctx.tip : '') + (cold ? '\n' + L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.') : '') + (s.tokens ? '\n' + tokensTip(s.tokens) : '') + '\n' + hint, canOpen, alive: !!s.alive, codex, tab,
@@ -3674,7 +3706,7 @@ function sessionsHtml(webview) {
   body { margin: 0; padding: 4px 0; font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: transparent; }
   .row { display: block; padding: 0 8px 0 16px; cursor: pointer; outline: none; }
   .l1 { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 13.5px; }
-  .sub { display: flex; align-items: center; gap: 8px; margin: -6px 0 0 19px; padding-bottom: 6px; min-height: 15px; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
+  .sub { display: flex; align-items: center; gap: 8px; margin: -6px 0 0; padding-bottom: 6px; min-height: 15px; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
   .now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now.busy { color: var(--vscode-charts-green); }
   .now.waiting { color: var(--vscode-charts-blue); }
@@ -3695,7 +3727,14 @@ function sessionsHtml(webview) {
   .row:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .row.other { cursor: default; }
   /* 지금 탭에 띄워 둔 대화: 옅은 선택 색 바탕 + 왼쪽 막대(상태 색과 겹치지 않는 중립 색) */
-  .row.tab, .tabkey { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vscode-foreground) 65%, transparent); }
+  /* 상태는 줄 왼쪽 3px 색 띠로 보인다(점 대신, 0.61.0): 초록 작업 중·파랑 기다림·주황 방금 끝남·회색 쉼·꺼짐은 띠 없음 */
+  .row { box-shadow: inset 3px 0 0 var(--band, transparent); }
+  .st-busy { --band: var(--vscode-charts-green); } .st-waiting { --band: var(--vscode-charts-blue); } .st-done { --band: var(--vscode-charts-orange); }
+  .st-idle, .st-alive { --band: color-mix(in srgb, var(--vscode-descriptionForeground) 45%, transparent); }
+  .band { display: inline-block; width: 3px; height: 14px; border-radius: 1px; background: var(--band, transparent); }
+  .band.st-off { width: 2px; border: 1px dashed var(--vscode-descriptionForeground); opacity: 0.6; }
+  /* 탭으로 열린 줄은 배경으로 보이고, 왼쪽 선은 상태 띠가 있으면 그 색을 쓴다 */
+  .row.tab, .tabkey { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 3px 0 0 var(--band, color-mix(in srgb, var(--vscode-foreground) 65%, transparent)); }
   .row.tab:hover { background: var(--vscode-list-hoverBackground); }
   .row.tab + .row.tab { margin-top: 2px; } /* 탭으로 열린 줄이 이어져도 한 덩어리로 보이지 않게 */
   .tabkey { display: inline-block; width: 14px; height: 12px; border-radius: 2px; }
@@ -3708,13 +3747,6 @@ function sessionsHtml(webview) {
   .act:hover { background: var(--vscode-toolbar-hoverBackground); }
   .sact { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
   .sact:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
-  .dot { flex-shrink: 0; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; }
-  /* 도는 고리: 보드와 같은 까닭으로 원뿔 그라데이션을 고리 모양으로 오린다(테두리 방식은 고리 끝이 깨져 보였다) */
-  .dot.busy { background: conic-gradient(transparent 0 25%, var(--vscode-charts-green) 25%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: spin 0.9s linear infinite; }
-  .dot.waiting { background: var(--vscode-charts-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-charts-blue) 30%, transparent); }
-  .dot.done { background: var(--vscode-charts-orange); }
-  .dot.idle, .dot.alive { background: var(--vscode-descriptionForeground); opacity: 0.45; }
-  .dot.off { border: 1.5px solid var(--vscode-descriptionForeground); opacity: 0.6; }
   details > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px 0 10px; cursor: pointer; font-size: 12.5px; color: var(--vscode-descriptionForeground); outline: none; }
   details > summary::-webkit-details-marker { display: none; }
   details > summary:hover { background: var(--vscode-list-hoverBackground); }
@@ -3751,8 +3783,14 @@ function sessionsHtml(webview) {
   .gauge.hi i { background: var(--vscode-charts-red); }
   .gtext { flex-shrink: 0; font-variant-numeric: tabular-nums; }
   .gtext.hi { color: var(--vscode-charts-red); }
-  button.handoff { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 16px; padding: 0; border-radius: 3px; cursor: pointer; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; }
+  .gtext.mid { color: var(--vscode-charts-yellow); }
+  /* 막대는 셋째 줄에 따로 길게 둔다: 둘째 줄의 "지금 하는 일"이 잘리지 않게(사용자 그림, 0.61.0). 좁으면 단추가 다음 줄로 내려간다 */
+  .gline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: -3px; padding-bottom: 6px; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
+  .gline .gauge { flex: 1 1 40px; width: auto; min-width: 40px; height: 6px; }
+  button.handoff { flex-shrink: 0; margin-left: auto; font: inherit; font-size: 11.5px; line-height: 18px; padding: 0 8px; border: 0; border-radius: 3px; cursor: pointer; white-space: nowrap; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
   button.handoff:hover { background: var(--vscode-button-hoverBackground); }
+  button.handoff.hi { color: #fff; background: color-mix(in srgb, var(--vscode-charts-red) 85%, #000); }
+  button.handoff.hi:hover { background: var(--vscode-charts-red); }
   .tag.wt { color: var(--vscode-descriptionForeground); background: transparent; border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35)); }
   .gdesc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bell { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-charts-blue); flex-shrink: 0; }
@@ -3794,8 +3832,7 @@ function sessionsHtml(webview) {
   .deep { display: block; width: 100%; box-sizing: border-box; margin: 4px 0 0; padding: 3px 8px; border: 0; border-radius: 3px; background: none; color: var(--vscode-textLink-foreground); font: inherit; font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .deep:hover, .deep:focus { background: var(--vscode-list-hoverBackground); outline: none; }
   .deep[hidden] { display: none; } /* display: block이 hidden 속성을 이기므로 따로 숨긴다(칸을 비워도 옛 글자로 남던 문제) */
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } .dot.busy { animation: none; background: var(--vscode-charts-green); } }
+  @media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } }
 </style></head>
 <body>
 <div class="bar" id="topBar">
@@ -3858,7 +3895,6 @@ function sessionsHtml(webview) {
     const tip = String(strings.diffTip || '').replace('{1}', add).replace('{2}', del);
     return '<span class="ds" title="' + esc(tip) + '"><span class="a">+' + add + '</span><span class="d">−' + del + '</span><span class="sq">' + sq + '</span></span>';
   }
-  const handoffIcon = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 4h6v8h-6z"/><path d="M8.5 8H14"/><path d="M11.5 5.5L14 8l-2.5 2.5"/></svg>';
   const archiveIcon = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 3.5h12v3H2z"/><path d="M3 6.5v6h10v-6"/><path d="M6.5 9h3"/></svg>';
   const restoreIcon = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8.5v4h10v-4"/><path d="M8 10V2.5"/><path d="M5.5 5 8 2.5 10.5 5"/></svg>';
   const folderIcon = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M1.5 4.5v8h13v-6.5h-6l-1.5-1.5z"/></svg>';
@@ -3882,12 +3918,14 @@ function sessionsHtml(webview) {
       + (inArchive ? btn('unarchive', strings.unarchive, restoreIcon) : btn('archive', strings.archive, archiveIcon));
     const ds = diffstat(r.add || 0, r.del || 0);
     // 둘째 줄: 지금 하는 일(작업 중·기다림일 때)과 변경 규모. 둘 다 없으면 한 줄짜리
-    const gauge = r.gauge ? '<span class="gauge ' + esc(r.gauge.level) + '" title="' + esc(r.ctx ? r.ctx.tip : '') + '"><i style="width:' + Number(r.gauge.w) + '%"></i></span><span class="gtext ' + esc(r.gauge.level) + '">' + esc(r.gauge.text) + '</span>' : '';
-    // 넘기기 단추는 좁은 옆 창에서도 늘 보이게 첫 줄에 작은 그림 단추로(마우스를 올려야 보이는 다른 단추와 달리)
-    const hand = r.handoff ? '<button class="handoff" data-act="handoff" data-sid="' + esc(r.sid) + '" title="' + esc(strings.handoff + ' · ' + strings.handoffTip) + '" aria-label="' + esc(strings.handoff) + '">' + handoffIcon + '</button>' : '';
-    const sub = !(last && last.compact) && (r.now || ds || gauge) ? '<div class="sub"><span class="now ' + esc(r.state) + '">' + esc(r.now) + '</span>' + gauge + ds + '</div>' : '';
-    return '<div class="row' + (r.canOpen ? '' : ' other') + (r.tab ? ' tab' : '') + '" role="listitem" tabindex="0" data-sid="' + esc(r.sid) + '" data-open="' + (r.canOpen ? '1' : '') + '" title="' + esc(r.tip) + '">'
-      + '<div class="l1"><span class="dot ' + esc(r.state) + '"></span><span class="title">' + esc(r.title) + '</span>'
+    const compact = !!(last && last.compact);
+    // 셋째 줄: 대화 크기 막대와 넘기기 단추(마우스를 올려야 보이는 다른 단추와 달리 늘 보인다). 300px 옆 창에서 막대 옆 한 줄에 들도록 단추 글은 짧게, 긴 설명은 툴팁에.
+    // 짧게 보기에서도 넘기기 단추가 있으면 둔다
+    const hand = r.handoff ? '<button class="handoff' + (r.gauge && r.gauge.level === 'hi' ? ' hi' : '') + '" data-act="handoff" data-sid="' + esc(r.sid) + '" title="' + esc(strings.handoffTip) + '">' + esc(strings.handoff) + '</button>' : '';
+    const gline = r.gauge && (!compact || hand) ? '<div class="gline"><span class="gauge ' + esc(r.gauge.level) + '" title="' + esc(r.ctx ? r.ctx.tip : '') + '"><i style="width:' + Number(r.gauge.w) + '%"></i></span><span class="gtext ' + esc(r.gauge.level) + '">' + esc(r.gauge.text) + '</span>' + hand + '</div>' : '';
+    const sub = !compact && (r.now || ds) ? '<div class="sub"><span class="now ' + esc(r.state) + '">' + esc(r.now) + '</span>' + ds + '</div>' : '';
+    return '<div class="row st-' + esc(r.state) + (r.canOpen ? '' : ' other') + (r.tab ? ' tab' : '') + '" role="listitem" tabindex="0" data-sid="' + esc(r.sid) + '" data-open="' + (r.canOpen ? '1' : '') + '" title="' + esc(r.tip) + '">'
+      + '<div class="l1"><span class="title">' + esc(r.title) + '</span>'
       + (r.lead ? '<span class="tag lead" title="' + esc(strings.leadTip + (r.role ? ' · ' + r.role : '')) + '">' + crownIcon + esc(strings.leadName) + '</span>' : '')
       // 좁은 옆 창에서는 대장 줄의 다른 역할을 배지 설명으로만(제목 자리를 남긴다). 보드에는 둘 다 나온다
       + (r.role && !r.lead ? '<span class="tag role' + (r.roleFromBoard ? ' board' : '') + '" title="' + esc(r.roleFromBoard ? strings.roleFromBoard : strings.setRole) + '">' + esc(r.role) + '</span>' : '')
@@ -3896,7 +3934,7 @@ function sessionsHtml(webview) {
       + (r.overlap ? '<button class="tag warn" data-act="overlap" data-sid="' + esc(r.sid) + '" title="' + esc(String(strings.overlapTip || '').replace('{0}', r.overlap)) + '">⚠ ' + r.overlap + '</button>' : '')
       + (inArchive && r.folder ? '<span class="tag">' + esc(r.folder) + '</span>' : '')
       + (r.worktree ? '<span class="tag wt" title="' + esc(String(strings.worktreeTip || '').replace('{0}', r.worktree)) + '">worktree</span>' : '')
-      + hand + '<span class="meta">' + esc(r.meta) + '</span>' + acts + '</div>' + sub + '</div>';
+      + '<span class="meta">' + esc(r.meta) + '</span>' + acts + '</div>' + sub + gline + '</div>';
   }
   // 색 범례(? 단추)
   const legendBox = document.getElementById('legend');
@@ -3914,8 +3952,8 @@ function sessionsHtml(webview) {
     const lg = (k, text) => '<div class="lg"><span class="k">' + k + '</span><span>' + esc(text) + '</span></div>';
     const mark = (ch, v) => '<span style="color:var(--vscode-gitDecoration-' + v + ')">' + ch + '</span>';
     legendBox.innerHTML = '<h4>' + esc(s.lgSessions) + '</h4>'
-      + lg('<span class="dot busy"></span>', s.lgBusy) + lg('<span class="dot waiting"></span>', s.lgWaiting) + lg('<span class="dot done"></span>', s.lgDone)
-      + lg('<span class="dot idle"></span>', s.lgIdle) + lg('<span class="dot off"></span>', s.lgOff) + lg('<span class="tabkey"></span>', s.lgTab)
+      + lg('<span class="band st-busy"></span>', s.lgBusy) + lg('<span class="band st-waiting"></span>', s.lgWaiting) + lg('<span class="band st-done"></span>', s.lgDone)
+      + lg('<span class="band st-idle"></span>', s.lgIdle) + lg('<span class="band st-off"></span>', s.lgOff) + lg('<span class="tabkey"></span>', s.lgTab)
       + '<h4>' + esc(s.lgRow) + '</h4>'
       + lg('<span style="color:var(--vscode-charts-green)">&#9656;</span>', s.lgNow) + lg('<span class="sq"><i class="a"></i><i class="d"></i></span>', s.lgDiff)
       + lg('<span class="gauge hi"><i style="width:70%"></i></span>', s.lgGauge) + lg('<span class="tag cold">' + esc(s.cold) + '</span>', s.lgCold)

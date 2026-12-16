@@ -718,6 +718,9 @@ test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보�
   }
   const chip = p.ledger.workers.find((x) => x.sid === w.sid);
   assert.ok(chip && chip.big && /^190k \/ \d+k$/.test(chip.size), '보드 일꾼 칸에 크기와 경고: ' + JSON.stringify(chip));
+  // 보드 일꾼 레인에도 옆 창과 같은 막대(0.61.0). 넘기기 단추는 두지 않는다(대장이 연 일꾼은 넘기기를 막는다)
+  assert.ok(chip.gauge && ['lo', 'mid', 'hi'].includes(chip.gauge.level) && chip.gauge.w >= 0 && chip.gauge.text, '보드 일꾼 막대: ' + JSON.stringify(chip.gauge));
+  assert.ok(!('handoffBtn' in chip) && !chip.canHandoff, '보드 일꾼에는 넘기기 단추 정보가 없다');
   // 보드 일꾼 칸과 그 일꾼의 할 일 카드에 그 일꾼이 쓴 토큰(20012 + 190012 = 210k)
   let tp;
   for (let i = 0; i < 40; i++) {

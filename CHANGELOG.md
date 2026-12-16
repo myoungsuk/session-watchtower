@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.61.0
+
+- **State strip instead of a dot.** Each row in the Sessions view shows its state as a 3px strip on its left edge: green working, blue waiting, orange just finished, grey idle, none when off. The spinning dot is gone; a working row still has its green *what it is doing* line.
+- **Size bar on its own line.** Yellow and red rows show the bar on a third line, longer, with *168k · +127k since start*, and the *Hand off* button at the end of that line. The second line keeps its full width, so *what it is doing* is no longer cut short.
+- **Board lanes.** *Workers and tasks* shows one lane per open worker: the worker (role, model, state, tokens, size bar) on the left and its tasks on the right. Tasks of closed workers stay below the lanes; tasks finished before today still fold under *Earlier tasks*. Workers get no *Hand off* button, since the leader replaces them.
+
 ## 0.60.0
 
 - **Conversation colors now count growth since the first reply.** A new session already starts at about 40k to 110k (instructions, tools, memory), so a fixed 150k line said little. Green is under +50k past the session's own first reply, yellow from +50k, red from +100k (the leader's *Large:* line). Sessions whose first reply is unknown (Codex) keep the old 50% / 80% rule. The tooltip says how much every reply re-reads.

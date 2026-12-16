@@ -588,6 +588,7 @@
   "Every reply re-reads about {0} tokens (first reply {1}, +{2} since).": "답 한 번마다 약 {0} 토큰을 다시 읽습니다(첫 답 {1}, 그 뒤로 +{2}).",
   "A new session would start near {0}; hand this one off to save tokens.": "새 세션은 {0}쯤에서 시작하니, 새 세션으로 넘기면 토큰이 줄어듭니다.",
   "Hand off": "넘기기",
+  "{0} · +{1} since start": "{0} · 시작보다 +{1}",
   "Hand off to a new session: this session writes a handoff file, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.": "새 세션으로 넘기기: 이 세션이 인계 파일을 쓰면, 같은 모델의 새 세션이 그 파일을 받아 이어서 일합니다. 여기서는 답할 때마다 대화 전체를 다시 읽습니다.",
   "cold": "식음",
   "Conversation growth since its first reply (yellow +50k, red +100k)": "첫 답보다 커진 대화 크기(노랑 +50k, 빨강 +100k)",

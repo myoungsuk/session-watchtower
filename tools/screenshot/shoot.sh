@@ -37,6 +37,19 @@ if [ "$SCENE" = groups ] || [ "$SCENE" = roles ] || [ "$SCENE" = fold ] || [ "$S
     const members = Object.fromEntries([m("Refactor auth middleware", "develop"), m("Add payment webhooks", "deploy"), m("Fix flaky e2e tests", "test"), m("Offline sync for drafts", "mobile")]);
     fs.writeFileSync(out, JSON.stringify({ groups: [{ id: "gdemo", name: "Release crew", memo, lead: d.sids["Refactor auth middleware"], members, at: Date.now(), ...(process.env.SHOT_ORCH ? { orch: true } : {}) }] }));
   ' "$RUN/home/demo.json" "$GS/session-groups.json" "$RUN/home/board.md"
+  # SHOT_ORCH=1: a lead ledger for the board's worker lanes (three open workers, a closed one done today, one done yesterday)
+  [ -n "$SHOT_ORCH" ] && node -e '
+    const fs = require("fs"); const path = require("path"); const [demoFile, home] = process.argv.slice(1); const d = JSON.parse(fs.readFileSync(demoFile, "utf8"));
+    const now = Date.now(); const M = 60000; const lead = d.sids["Refactor auth middleware"];
+    const w = (t, role, model) => ({ sid: d.sids[t], name: t, title: t, role, model, cwd: d.web, openedAt: now - 90 * M, closedAt: 0 });
+    const t = (n, title, who, status, ago, result) => ({ n, title, worker: who ? d.sids[who] || "closed-" + n : "", who: who || "", status, since: now - ago * M, checked: now - ago * M, result: result || "" });
+    const ledger = { v: 1, leader: lead, leaderName: "Refactor auth middleware",
+      workers: [w("Fix flaky e2e tests", "test", "opus"), w("Add payment webhooks", "deploy", "sonnet"), w("Update API docs", "docs", "sonnet"), { sid: "closed-5", name: "Dates check", title: "Dates check", role: "find", model: "sonnet", cwd: d.web, openedAt: now - 200 * M, closedAt: now - 100 * M }],
+      tasks: [t(5, "Find every date helper call", "Dates check", "done", 100, "41 calls in 12 files"), t(6, "Rerun the checkout test 20 times", "Fix flaky e2e tests", "doing", 4), t(7, "Fix the payment frame wait", "Fix flaky e2e tests", "blocked", 3, "Needs a decision: raise the timeout or mock the frame?"),
+        t(8, "Webhook retries and build", "Add payment webhooks", "wait", 9, "Waiting for approval to clear build/"), t(9, "Document the session store", "Update API docs", "doing", 25), { ...t(4, "Pick a session store", "", "done", 1500, "Redis"), checked: now - 1500 * M }] };
+    const dir = path.join(home, ".claude", "session-watchtower", "orch", "ledgers"); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, lead + ".json"), JSON.stringify(ledger));
+  ' "$RUN/home/demo.json" "$RUN/home"
   node -e '
     const fs = require("fs"); const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); const now = Date.now(); const M = 60000;
     const iso = (t) => new Date(t).toISOString();
