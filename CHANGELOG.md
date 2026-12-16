@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.4
+
+- The *Writing the handoff note* notification counts the seconds since it started, so a slow copy (it rereads the whole conversation, often 30 to 60 seconds) is easy to tell from a stuck one.
+
 ## 0.62.3
 
 - A long handoff file name in a board worker lane wraps inside the lane instead of running over the task cards next to it.

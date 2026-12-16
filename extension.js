@@ -4502,7 +4502,12 @@ async function startHandoff(sid) {
   handoffForks.add(sid);
   let got;
   try {
-    got = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Writing the handoff note for "{0}"…', s.title) }, () => forkHandoffNote(s));
+    // 복제본이 긴 대화를 다시 읽느라 수십 초 걸린다. 지난 초 수를 보여 멈춘 것과 구분하게 한다
+    got = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Writing the handoff note for "{0}"…', s.title) }, (progress) => {
+      const t0 = Date.now();
+      const tick = setInterval(() => progress.report({ message: L('{0}s', Math.round((Date.now() - t0) / 1000)) }), 1000);
+      return forkHandoffNote(s).finally(() => clearInterval(tick));
+    });
     if (got.note) fs.writeFileSync(note, got.note + '\n', { mode: 0o600 });
   } catch (e) {
     got = { error: String((e && e.message) || e) };

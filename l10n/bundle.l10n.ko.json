@@ -592,6 +592,7 @@
   "Hand off to a new session: a copy of this conversation writes a handoff note, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.": "새 세션으로 넘기기: 이 대화의 복제본이 인계 글을 쓰면, 같은 모델의 새 세션이 그 글을 받아 이어서 일합니다. 여기서는 답할 때마다 대화 전체를 다시 읽습니다.",
   "The handoff note of \"{0}\" is already being written.": "\"{0}\"의 인계 글을 이미 쓰는 중입니다.",
   "Writing the handoff note for \"{0}\"…": "\"{0}\"의 인계 글을 쓰는 중…",
+  "{0}s": "{0}초",
   "Copy the request instead": "요청 글 복사로 하기",
   "Could not write the handoff note by itself: {0}": "인계 글을 자동으로 받지 못했습니다: {0}",
   "no reply": "답이 없음",
