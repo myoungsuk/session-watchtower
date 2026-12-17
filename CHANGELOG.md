@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.9
+
+- `wt-orch open` refused a fourth worker with *already has 3 open workers* even with `orchestration.maxWorkers` set to 4, while `wt-orch list` showed *3/4*. The command checked against the default before asking the extension; it now uses the limit the extension last wrote for that leader, and the extension still makes the final check.
+
 ## 0.62.8
 
 - *Hand off* names the new session *<old name> (2)*, then *(3)* and so on, instead of *<old name> (continued)* every time. With the same name twice, the *Close the old tab* button could not tell the two tabs apart and asked you to close it by hand. A number at the end of a name without brackets (*comibot-3*) is left alone, and the team board still matches the new session to the old row.

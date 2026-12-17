@@ -1017,4 +1017,21 @@ test('일꾼 상한: 기본 3, 설정으로 4까지(5를 적어도 4), list는 �
   assert.match(r.out, /Workers \(4\/4 open\)/);
 });
 
+test('wt-orch open: CLI 미리 검사도 장부에 적힌 그 대장의 상한(4)을 쓴다(0.62.8에서 3으로 막던 것)', async () => {
+  // 살아 있는 세션이라야 확장이 요청에 답한다. 앞 시험의 일꾼이 섞이지 않게 새 세션을 쓴다
+  const L5 = 'eeeeeeee-1111-4222-8333-555555555555';
+  fx.claudeSession(home, project, L5, [{ type: 'user', sessionId: L5, cwd: project, message: { role: 'user', content: 'lead' } }]);
+  liveSession(L5, '상한대장');
+  for (let i = 1; i <= 3; i++) assert.strictEqual(orch.reserveWorker(L5, home, 'max5-' + i, '일꾼' + i, 4, ''), '');
+  assert.strictEqual(orch.readLedger(L5, home).max, 4);
+  stub.state.config['orchestration.maxWorkers'] = 4;
+  try {
+    const r = await run(['open', '--model', 'opus', '--title', '넷째'], L5);
+    assert.doesNotMatch(r.err, /already has 3 open workers/, '설정 4에서 셋째 뒤 넷째를 CLI가 막으면 안 된다: ' + r.err);
+    assert.match(r.err, /대장만|lead of a group/, 'CLI 검사를 지나 확장이 답했다(그룹 대장이 아니어서 다른 이유로 거절)');
+  } finally { delete stub.state.config['orchestration.maxWorkers']; }
+  assert.strictEqual(orch.reserveWorker(L5, home, 'max5-4', '일꾼4', 4, ''), '', '넷째 자리는 난다');
+  assert.match(orch.checkOpen({ leader: L5, model: 'opus', title: '다섯째' }, home, orch.readLedger(L5, home).max), /already has 4 open workers/, '장부 상한 4는 넷째까지');
+});
+
 test.after(() => { ext.deactivate(); });

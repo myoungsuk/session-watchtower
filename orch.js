@@ -637,7 +637,8 @@ async function main(argv, env, home, io) {
     const role = oneLine(opt.role, 400);
     const task = oneLine(opt.task, 200);
     if (opt.task !== undefined && !task) return fail('give the task in one line: --task "<task>"');
-    const why = checkOpen({ leader: me, model, title, role }, home);
+    // CLI는 설정을 못 읽으므로 확장이 장부에 적은 이 대장의 상한을 쓴다. 적힌 게 없으면 가장 큰 값으로 두고 확장 검사에 맡긴다
+    const why = checkOpen({ leader: me, model, title, role }, home, readLedger(me, home).max || MAX_WORKERS);
     if (why) return fail(why);
     const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role, ...(opt.worktree ? { worktree: true } : {}) }, home);
     if (!r.ok) return fail(r.error || 'could not open the worker');
