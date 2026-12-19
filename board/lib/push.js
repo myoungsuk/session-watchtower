@@ -167,10 +167,14 @@ function createNotifier({ delayMs = 60000, gapMs = 5000 } = {}) {
   const notified = new Map(); // key -> 알린 시각
   let lastFire = 0;
   let owed = false;
-  // keys: 지금 대기 목록의 키 모음. 알릴 때가 되면 true
+  // keys: 지금 대기 목록의 키 모음(Set), 또는 키 → 기다리기 시작한 시각(Map). 알릴 때가 되면 true.
+  // Map이면 지연을 처음 본 때가 아니라 기다리기 시작한 때부터 센다(로컬 수정 2026-12-19): 읽기가 늦어 늦게 알아챈 만큼 또 기다리지 않는다
   function step(keys, now = Date.now()) {
-    if (first) { first = false; for (const k of keys) notified.set(k, now); return false; }
-    for (const k of keys) if (!notified.has(k) && !pending.has(k)) pending.set(k, now);
+    if (first) { first = false; for (const k of keys.keys()) notified.set(k, now); return false; }
+    for (const k of keys.keys()) {
+      const since = keys instanceof Map ? Number(keys.get(k)) || now : now;
+      if (!notified.has(k) && !pending.has(k)) pending.set(k, Math.min(now, since));
+    }
     let due = false;
     for (const [k, t] of pending) {
       if (!keys.has(k)) { pending.delete(k); continue; } // 그 사이에 답함

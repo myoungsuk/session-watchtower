@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.63.1
+
+- The phone notification for a session whose turn just ended (the Stop hook's `dialog:done` marker) now says *finished* instead of *waiting for your answer*, and its text is the first line of the last answer (the heading in the first three lines, if there is one) instead of the name of the last tool. With session names hidden it says *Sessions that finished answering: n* when every waiting session finished. Permission prompts and real questions keep their old wording. The board page shows *Finished* for these sessions too.
+- A phone notification could come minutes late. A Bash command with a web address in it (`https://huggingface.co/...`) was read as the network path `\\huggingface.co\...`, and Windows spent 20 to 44 seconds on each lookup, so one read of all sessions took up to 6 minutes and nothing was sent meanwhile. Addresses and network paths in commands are no longer looked up: a read of all sessions from scratch went from 388 seconds to 2.6 seconds on the test PC.
+- The push delay now counts from the moment the session started waiting, not from when the board first noticed it, so a slow read no longer adds the delay again; with a 1-second delay the board decides about 1.1 seconds after the marker appears.
+- Before sending a *finished* notification the board looks at the session's log again; if it grew after the marker (you already answered), the notification is dropped.
+
 ## 0.63.0
 
 - Phone board notifications now say which session is waiting and its last line (the session title up to 60 characters and the last line up to 80), when *Session names in notifications* is on; otherwise they still show only the count. The text travels encrypted for that phone only (Web Push aes128gcm), so the push service cannot read it, and the phone shows it at once instead of first asking the board over Tailscale. The text is cut short and secrets are already masked. A phone subscribed before this version sends its keys the next time the board page is opened; until then it gets the old notification without text.

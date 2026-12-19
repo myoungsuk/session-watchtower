@@ -1013,8 +1013,11 @@ function pathDirsIn(cmd) {
   ABS_PATH_RE.lastIndex = 0;
   let m;
   for (let i = 0; i < 40 && out.length < 6 && (m = ABS_PATH_RE.exec(src)); i++) {
+    // "https://호스트/…" 주소는 ':' 뒤의 "//호스트/…"가 걸리는데, Windows는 이것을 네트워크 공유(\\호스트\…)로 보고
+    // stat 한 번에 20 ~ 44초씩 멈췄다(12-19 집 PC, 그동안 보드 읽기와 휴대폰 알림이 3분 밀림). 네트워크 경로는 묻지 않는다
+    if (m[1].startsWith('//')) continue;
     const p = resolveTarget(m[1], null);
-    if (!p) continue;
+    if (!p || /^[\\/]{2}/.test(p)) continue;
     let d = null;
     try { d = fs.statSync(p).isDirectory() ? p : path.dirname(p); } catch { /* 아직 없거나 지운 파일: 그 폴더가 있으면 본다 */
       try { if (fs.statSync(path.dirname(p)).isDirectory()) d = path.dirname(p); } catch { d = null; }
@@ -1959,7 +1962,8 @@ function applyMarker(state, marker, lastActivity) {
   if (!marker || !state.alive || state.status === 'waiting') return state;
   if (marker.mtimeMs < (lastActivity || 0) - 3000) return state;
   const input = marker.tool === 'AskUserQuestion' || marker.tool.startsWith('dialog');
-  return { ...state, status: 'waiting', waitingFor: input ? 'input needed' : 'permission prompt', statusSince: Math.round(marker.mtimeMs), waitingSource: 'marker' };
+  // 'dialog:done'은 Stop 훅(차례가 끝남)이 남긴 표시: 질문이 아니라 "답 끝남"으로 알린다
+  return { ...state, status: 'waiting', waitingFor: input ? 'input needed' : 'permission prompt', statusSince: Math.round(marker.mtimeMs), waitingSource: 'marker', ...(marker.tool === 'dialog:done' ? { waitingDone: true } : {}) };
 }
 
 // ---------- 모델 ----------
@@ -2709,4 +2713,4 @@ function scanOne(file, agent, sinceMs, seekMinBytes) {
   return st;
 }
 
-module.exports = { LIVE_MS, lastContext, claudeCompactWindow, codexCompactWindow, parseCodexIndex, codexNames, pathDirsIn, codexPatchText, looksReadOnly, createPromptIndex, createModel, shellTargets, stripHeredocBodies, hunkCounts, isScratch, readRegistry, parsePatch, attentionMarker, scanOne, runningBackground };
+module.exports = { LIVE_MS, lastContext, claudeCompactWindow, codexCompactWindow, parseCodexIndex, codexNames, pathDirsIn, codexPatchText, looksReadOnly, createPromptIndex, createModel, shellTargets, stripHeredocBodies, hunkCounts, isScratch, readRegistry, parsePatch, attentionMarker, applyMarker, scanOne, runningBackground };

@@ -26,7 +26,7 @@ function createBoardServer(cfg, opts = {}) {
   const scanner = opts.scanner || require('../vendor/scanner');
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
   const store = createStore(cfg.stateDir);
-  const push = createPush(cfg.stateDir, { subject: cfg.pushSubject });
+  const push = opts.push || createPush(cfg.stateDir, { subject: cfg.pushSubject }); // opts.push: 시험에서 바꿔 끼움
   const notifier = createNotifier({ delayMs: cfg.pushDelayS * 1000 });
   // 합쳐 보여 줄 다른 컴퓨터 보드(stateDir/remotes.json, `node cli.js remote-add`로 넣음)
   const remotes = opts.remotes || createRemotes(cfg.stateDir);
@@ -103,9 +103,17 @@ function createBoardServer(cfg, opts = {}) {
     if (!cfg.pushDelayS && !remotes.list().length) return;
     fullState(B.parseWin(null)).then((st) => {
       if (!cfg.pushDelayS) return;
-      const keys = new Set(st.attention.map((a) => a.sid + ':' + a.since));
-      if (notifier.step(keys) && push.list().length) firePush('wait', null, waitPayload(st));
+      // 차례가 끝난 대기는 보내기 직전에 기록 파일을 다시 본다: 표시 뒤로 기록이 쌓였으면(사용자가 이미 답함) 읽기 결과가 늦은 것이라 뺀다
+      const attention = st.attention.filter((a) => !(a.kind === 'done' && grewAfter(a.sid, a.since)));
+      const keys = new Map(attention.map((a) => [a.sid + ':' + a.since, a.since]));
+      if (notifier.step(keys) && push.list().length) firePush('wait', null, waitPayload({ ...st, attention }));
     }).catch((e) => log.error('push check failed', e));
+  }
+  // 이 컴퓨터 세션의 기록 파일이 그 시각보다 3초 넘게 뒤에 바뀌었나(표시를 지난 것으로 보는 scanner 규칙과 같은 3초)
+  function grewAfter(sid, since) {
+    const s = (latest.sessions || []).find((x) => x.sid === sid);
+    if (!s || !s.file || !since) return false;
+    try { return fs.statSync(s.file).mtimeMs > since + 3000; } catch { return false; }
   }
   // 알림에 실을 짧은 내용(기기 열쇠로 암호화해 보낸다): 가장 최근에 기다리기 시작한 세션의 제목과 마지막 말 한 줄.
   // 글은 기록에서 읽을 때 이미 비밀값을 가린 것이고, 여기서 더 줄인다. 이름을 보일지는 휴대폰 설정(sw.js)이 정한다
@@ -115,7 +123,8 @@ function createBoardServer(cfg, opts = {}) {
     const list = fresh.length ? fresh : all;
     const cut = (t, n) => { const v = String(t || '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v; };
     const a = list[0];
-    return { v: 1, kind: 'wait', label: cut(st.label, 30), n: list.length, at: Date.now(), ...(a ? { sid: a.sid, host: cut(a.host, 30), title: cut(a.title, 60), text: cut(a.text, 80) } : {}) };
+    // done: 그중 차례가 끝난 세션 수, akind: 맨 앞 세션의 대기 종류(done·question·permission·turn). 휴대폰이 "답 끝남"과 "답을 기다림"을 고른다
+    return { v: 1, kind: 'wait', label: cut(st.label, 30), n: list.length, done: list.filter((x) => x.kind === 'done').length, at: Date.now(), ...(a ? { sid: a.sid, akind: a.kind, host: cut(a.host, 30), title: cut(a.title, 60), text: cut(a.text, 80) } : {}) };
   }
   function firePush(kind, only, payload) {
     lastPush = { kind, at: Date.now() };

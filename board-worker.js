@@ -53,7 +53,8 @@ function soon() {
   timer = setTimeout(tick, SOON_MS);
   if (cfg.pushDelayS > 0) {
     clearTimeout(after);
-    after = setTimeout(tick, SOON_MS + cfg.pushDelayS * 1000 + 200);
+    // 보드는 지연을 표시가 생긴 때부터 센다(표시는 방금 생겼다). 지연이 막 지난 때 읽어야 첫 읽기 뒤 지연을 또 기다리지 않는다
+    after = setTimeout(tick, Math.max(SOON_MS, cfg.pushDelayS * 1000 + 100));
   }
 }
 let watcher = null;

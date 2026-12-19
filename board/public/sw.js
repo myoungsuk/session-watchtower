@@ -34,6 +34,10 @@ const EN = {
   '답을 기다리는 세션 {0}개': 'Sessions waiting for your answer: {0}',
   '{0} 외 {1}개': '{0} and {1} more',
   '답을 기다림': 'Waiting for your answer',
+  '답이 끝난 세션 {0}개': 'Sessions that finished answering: {0}',
+  '{0} 외 {1}개 · 답 끝남': '{0} and {1} more · finished',
+  '{0} · 답 끝남': '{0} · finished',
+  '답 끝남': 'Finished',
 };
 function langOf(pf) {
   if (pf && (pf.lang === 'ko' || pf.lang === 'en')) return pf.lang;
@@ -53,10 +57,12 @@ function showPayload(d, pf, T) {
   const n = Number(d.n) || 0;
   const url = d.sid ? '/#s=' + encodeURIComponent(d.sid) : '/';
   if (!n) return display(head, T('답을 기다리는 세션이 있습니다.'), 'sb-wait', url, d.at);
-  if (!pf.names) return display(head, T('답을 기다리는 세션 {0}개', n), 'sb-wait', url, d.at);
+  // 차례가 끝나서 생긴 대기(Stop 훅 표시)는 "답 끝남"으로 쓴다. 승인·질문은 예전 글 그대로(로컬 수정 2026-12-19)
+  const done = d.akind === 'done';
+  if (!pf.names) return display(head, Number(d.done) === n ? T('답이 끝난 세션 {0}개', n) : T('답을 기다리는 세션 {0}개', n), 'sb-wait', url, d.at);
   const name = String(d.title || T('세션')).slice(0, 60);
-  const title = n > 1 ? T('{0} 외 {1}개', name, n - 1) : name;
-  return display(title, String(d.text || T('답을 기다림')).slice(0, 80), 'sb-wait', url, d.at);
+  const title = done ? (n > 1 ? T('{0} 외 {1}개 · 답 끝남', name, n - 1) : T('{0} · 답 끝남', name)) : n > 1 ? T('{0} 외 {1}개', name, n - 1) : name;
+  return display(title, String(d.text || (done ? T('답 끝남') : T('답을 기다림'))).slice(0, 80), 'sb-wait', url, d.at);
 }
 
 async function show(e) {
@@ -91,9 +97,10 @@ async function show(e) {
           // 사용자가 켠 경우에만 세션 이름을 보인다(잠금 화면에도 보임)
           if (list[0].host) title = T('세션 보드') + ' · ' + list[0].host;
           const name = String(list[0].title || T('세션')).slice(0, 80);
-          body = n > 1 ? T('{0} 외 {1}개 · 답을 기다림', name, n - 1) : T('{0} · 답을 기다림', name);
+          body = list[0].kind === 'done' ? (n > 1 ? T('{0} 외 {1}개 · 답 끝남', name, n - 1) : T('{0} · 답 끝남', name))
+            : n > 1 ? T('{0} 외 {1}개 · 답을 기다림', name, n - 1) : T('{0} · 답을 기다림', name);
         } else {
-          body = T('답을 기다리는 세션 {0}개', n);
+          body = list.every((a) => a.kind === 'done') ? T('답이 끝난 세션 {0}개', n) : T('답을 기다리는 세션 {0}개', n);
         }
       }
     }

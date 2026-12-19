@@ -297,7 +297,22 @@ function lastWords(file) {
   if (tool && tool.name === 'AskUserQuestion') question = tool.text;
   // 글로 끝난 차례만 판정한다(도구 호출로 끝났으면 아직 일하는 중이거나 끊긴 것)
   const turn = endsWithText ? classifyTurn(lastText) : null;
-  return { question, tool: tool ? { name: tool.name, text: tool.text } : null, lastLine: lastLineOf(lastText), turn };
+  return { question, tool: tool ? { name: tool.name, text: tool.text } : null, lastLine: lastLineOf(lastText), firstLine: firstLineOf(lastText), turn };
+}
+
+// 글의 첫 줄(마크다운 꾸밈은 걷는다). 사용자 세션들은 첫 줄에 결론("### 할 일: … — 한 일")을 쓴다. 차례가 끝난 알림 본문에 쓴다.
+// 앞 세 줄 안에 제목(#)이 있으면 그 줄(알림으로 시작한 차례는 "---"·"🔔 알림 …" 머리줄 뒤에 제목이 온다), 없으면 첫 줄
+function firstLineOf(text) {
+  const lines = [];
+  for (const line of String(text || '').split('\n')) {
+    const t = line.replace(/^\s*(#{1,6}\s+|[-*]\s+|>\s*|\d+\.\s+)/, '').replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*|__|`/g, '').replace(/&nbsp;/g, '').replace(/\s+/g, ' ').trim();
+    if (!t || /^-{3,}$/.test(t)) continue;
+    lines.push({ t, head: /^\s*#{1,6}\s/.test(line) });
+    if (lines.length >= 3) break;
+  }
+  const pick = lines.find((l) => l.head) || lines[0];
+  if (!pick) return '';
+  return pick.t.length > 200 ? pick.t.slice(0, 200) + '…' : pick.t;
 }
 
 // 글의 마지막 줄(마크다운 꾸밈은 걷는다). 사용자 세션들은 끝에 "다음 할 일"을 쓴다
@@ -408,4 +423,4 @@ function diffFor(changes, scanner) {
 }
 
 module.exports = {
-  codexItem, maskSecrets, maskLines, readRecord, tailLines, cleanUserText, toolSummary, conversationTail, lastWords, lastLineOf, classifyTurn, diffFor, hunksFromUnified, MASK };
+  codexItem, maskSecrets, maskLines, readRecord, tailLines, cleanUserText, toolSummary, conversationTail, lastWords, lastLineOf, firstLineOf, classifyTurn, diffFor, hunksFromUnified, MASK };

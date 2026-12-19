@@ -7,23 +7,29 @@ LOCAL CHANGES 2026-12-19 (로컬 수정 2026-12-19, session-board에 옮겨 넣�
 - lib/board-server.js: 대기 알림에 세션 제목(60자)·마지막 말 한 줄(80자)을 싣고, 구독할 때 받은 열쇠를 넘긴다.
 - public/app.js: 구독할 때(페이지를 열 때마다 포함) 열쇠도 보낸다.
 - public/sw.js: 실려 온 내용으로 보드에 다시 묻지 않고 바로 알림을 띄운다(이름 보이기 설정을 따른다). 내용이 없으면 예전처럼 묻는다.
+LOCAL CHANGES 2026-12-19 (0.63.1, 같은 까닭으로 여기서 고침): 차례가 끝난 알림.
+- lib/transcript.js: lastWords가 마지막 대답의 첫 줄(firstLine, 앞 세 줄 안의 제목 우선)도 준다.
+- lib/board.js: Stop 훅 표시(dialog:done)로 생긴 대기(waitingDone)는 대기 목록에서 kind 'done', 글은 마지막 도구 이름이 아니라 대답 첫 줄.
+- lib/push.js: createNotifier.step이 Map(키 → 기다리기 시작한 시각)도 받아, 지연을 처음 본 때가 아니라 기다리기 시작한 때부터 센다.
+- lib/board-server.js: 끝남 대기는 보내기 직전에 기록 파일이 표시보다 3초 넘게 뒤에 바뀌었으면 뺀다. 알림에 done(끝난 세션 수)·akind(맨 앞 세션 종류)를 싣는다. opts.push로 시험에서 바꿔 끼운다.
+- public/sw.js·public/app.js: 끝남은 "답 끝남"·"답이 끝난 세션 n개"로 쓴다(승인·질문은 예전 글).
 
 b06e49d0da3de978fece0b0052de29d4dfd82d48e5282560b5f3509ecda41233  lib/auth.js
-d3f8856e8410f04ca32aa85ef20c27b6f9e1c8fe24ae9cf071a293867b0181d5  lib/board-server.js
-648270fe2cc41b7f03485073d39e66ae2fd216a007532ff3ce3997c6d81cb6df  lib/board.js
+a46b8610c316a14a0fbf2c6f20026155285c063e7e97a9f7dd4fa815d76b0da2  lib/board-server.js
+fde6c740670b0f9d4d46ae6973a25fd692320290aeeff388d5e1c3ea1ac53784  lib/board.js
 acf0958020760aa37ffc90e44441e6af47a1850422699453d67683780a9c1dd7  lib/commits.js
 63b6ce9c5fb7f5e839da401ecc8e2c5f0d135246e72fd6484b4bd9f7f1f5e477  lib/config.js
 6d7e126ccc6967cfb5add6af22bd083a324fb48b4e593dde88c361ec6d0157aa  lib/discover.js
 4f966b007daf653a4dd8bb80add0960c22844433c8c424e71b84e984f470af44  lib/i18n.js
-0c5f86c855fd6ee839d507e8d66655d1bc2846825fd6afc7484a3a8bac032dfd  lib/push.js
+4d2f347dd85ca1bc8427f97109c4745dec2a81c1f61345c5f24a1b995a4477b8  lib/push.js
 991643bbac94e034ba7f1ee927834fd31518d82c6aeef048368a3e33b2f3aae1  lib/remotes.js
-c78fd1abd0700a5d4933a150b4de28d318204c17db361ebbce5df3fefb546dbd  lib/transcript.js
+15c8801acd34ab9f47d79b0e06a8fd4335a244f196a6849c80c87eb9a7e8a195  lib/transcript.js
 940561a24b99eccca41d02cbd0ef4b3d14795bc48eb8ca1b6aebd81f84bf4fa5  public/app.css
-83248d7cb393d3f25b506bc6c592f33d7ff0ecc87afe3ee25d35ca8768748b25  public/app.js
+c8034cc7d3823a2910e13a01fb89144e12855eda50e639f9c7fff8e747dc442d  public/app.js
 b374b7fae2524d1c0a4c5300f85a899d654bbf7a0b3576854b6f9f843ea6064f  public/badge-96.png
 f2d094df22495b23038ebd9fee6e155769407f35efdd0ae02475c6e77164e65e  public/icon-192.png
 280ff61bcd81363c101236b0d7fd31c929bcc2ace64c91821575aecccbf5d1d4  public/icon.svg
 197a04222115de2945a9f4b30162420f235705892166c02d2fb3d5f33b35e5ec  public/index.html
 3f983a2b6f24039b5197b2044cf4338148646116f970b18672cd48489f823094  public/manifest.webmanifest
-1c141020922a72d23d3f6618a7df920eba8004e5106adf910fcd47e1d2ae0766  public/sw.js
+14bcf6d8b8895d234b3f5201054dc32571dc105bd8839cce1172914c87c454f8  public/sw.js
 8abc3d400016527c1b2d249aac352e0f56e33cc452fbb18dea73592395ea2796  public/theme.js

@@ -123,6 +123,7 @@ function summarize(s, gi, bridges) {
     cwd: tilde(s.cwd),
     status: statusOf(s),
     waitingFor: s.waitingFor || null,
+    waitingDone: !!s.waitingDone, // Stop 훅 표시로 생긴 대기(차례가 끝남, 로컬 수정 2026-12-19)
     since: s.statusSince || s.lastActivity || 0,
     lastActivity: s.lastActivity || 0,
     group: g ? { id: g.id, name: g.name } : null,
@@ -196,6 +197,8 @@ function buildState(sessions, ctx) {
   const attention = [
     ...waiting.map((x) => {
       const w = words(x.sid);
+      // 차례가 끝난 대기(Stop 훅 표시)는 마지막 도구 이름이 아니라 마지막 대답의 첫 줄(결론)을 보인다
+      if (x.waitingDone && x.waitingFor !== 'permission prompt') return { sid: x.sid, title: x.title, since: x.since, rc: x.rc, agent: x.agent, kind: 'done', text: w.firstLine || w.lastLine };
       const ask = w.question || (w.tool ? `${w.tool.name}${w.tool.text ? ': ' + w.tool.text : ''}` : '');
       return { sid: x.sid, title: x.title, since: x.since, rc: x.rc, agent: x.agent, kind: x.waitingFor === 'permission prompt' ? 'permission' : 'question', text: ask || w.lastLine };
     }),

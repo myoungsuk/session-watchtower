@@ -259,7 +259,7 @@
 
   // 상태 이름: 기다림을 승인·답·결정으로 나누고, 할 일 없다고 한 쉼은 따로 적는다
   function statusText(x) {
-    if (x.status === 'wait') return x.waitingFor === 'permission prompt' ? t('승인 기다림') : t('답 기다림');
+    if (x.status === 'wait') return x.waitingFor === 'permission prompt' ? t('승인 기다림') : x.waitingDone ? t('답 끝남') : t('답 기다림');
     if (x.status === 'idle' && x.turn === 'ask') return t('결정 기다림');
     if (x.status === 'idle' && x.turn === 'none') return t('쉼 · 할 일 없음');
     if (x.status === 'closed' && x.turn === 'ask') return t('닫힘 · 질문 남음');
@@ -783,7 +783,7 @@
     return list;
   }
 
-  const WAIT_LABEL = { permission: t('승인을 기다림'), question: t('답을 기다림'), turn: t('결정을 기다림') };
+  const WAIT_LABEL = { permission: t('승인을 기다림'), question: t('답을 기다림'), turn: t('결정을 기다림'), done: t('답 끝남') };
   function renderAttention(d) {
     const out = [];
     const shown = freshWaits(d);
@@ -1767,7 +1767,7 @@
       '방금': 'just now', '{0} 전': '{0} ago', '어제 ': 'Yesterday ',
       '새 내용': 'New', '새 내용 {0}': 'New {0}', '되돌리기': 'Undo', '모두 읽음': 'Mark all read',
       '대기 카드 {0}개를 숨겼습니다': 'Hid waiting cards ({0})', '대기 카드를 숨겼습니다': 'Hid the waiting card',
-      '승인 기다림': 'Waiting for approval', '답 기다림': 'Waiting for answer', '결정 기다림': 'Waiting for decision',
+      '승인 기다림': 'Waiting for approval', '답 기다림': 'Waiting for answer', '결정 기다림': 'Waiting for decision', '답 끝남': 'Finished',
       '쉼 · 할 일 없음': 'Idle · nothing to do', '닫힘 · 질문 남음': 'Closed · question left',
       '작업 중': 'Working', '쉼': 'Idle', '닫힘': 'Closed',
       'RC 꺼짐': 'RC off', 'Codex · 보기만': 'Codex · view only', '보기만#nav': 'View only',
