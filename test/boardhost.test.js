@@ -124,3 +124,30 @@ test('다른 컴퓨터 보드가 넘겨받은 포트·보드 아닌 프로그램
   assert.match(h.detail(), /EADDRINUSE/);
   assert.strictEqual(await h.ensure(false), 'off');
 });
+
+test('대기 표시 파일이 생기면 10초를 기다리지 않고 곧 읽고, 알림 지연이 지난 뒤 한 번 더 읽는다(보드는 읽을 때만 알릴지 정한다)', async () => {
+  const { Worker } = require('worker_threads');
+  const att = path.join(home, 'att-watch');
+  fs.mkdirSync(att, { recursive: true });
+  const w = new Worker(path.join(__dirname, '..', 'board-worker.js'), { workerData: { lookbackHours: 24, listDays: 14, attentionDir: att, cacheFile: path.join(home, 'watch-cache.json'), scanMs: 60000, pushDelayS: 1 } });
+  const seen = [];
+  w.on('message', () => seen.push(Date.now()));
+  try {
+    for (let i = 0; i < 100 && !seen.length; i++) await sleep(100); // 처음 한 번 읽기
+    assert.strictEqual(seen.length, 1);
+    await sleep(300);
+    const t0 = Date.now();
+    fs.writeFileSync(path.join(att, '0123456789ab.pending'), '');
+    await sleep(4000);
+    const later = seen.filter((t) => t > t0).map((t) => t - t0);
+    assert.ok(later.length >= 2, '표시 파일이 생긴 뒤 두 번 읽는다(60초 읽기 주기를 기다리지 않음): ' + JSON.stringify(later));
+    assert.ok(later[0] < 2000, '곧 읽는다: ' + later[0]);
+    assert.ok(later[1] >= 1000 && later[1] < 3500, '알림 지연(1초) 뒤 한 번 더: ' + later[1]);
+    const n = seen.length;
+    await sleep(1500);
+    assert.strictEqual(seen.length, n, '표시 파일이 그대로면 더 읽지 않는다(읽기만 해도 오는 알림에 끌려 돌지 않음)');
+  } finally {
+    w.postMessage('stop');
+    await w.terminate();
+  }
+});

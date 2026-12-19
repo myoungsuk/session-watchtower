@@ -1,22 +1,29 @@
 session-board 1d70deac403a264b63b2c56446b1c24e8acf2704
 Copied by tools/sync-board.sh: lib/ (without scan-worker.js) and public/. Do not edit these files here.
 
+LOCAL CHANGES 2026-12-19 (로컬 수정 2026-12-19, session-board에 옮겨 넣어야 함): session-board 원본(85번·95번)에 닿지 못해 이 복사본을 직접 고쳤다.
+아래 네 파일의 해시는 고친 판의 것이다. 원본 session-board에 같은 수정을 넣고 커밋한 뒤 tools/sync-board.sh로 다시 맞추면 이 단락은 사라진다.
+- lib/push.js: 구독 열쇠(p256dh·auth)를 받아 알림 내용을 RFC 8291(aes128gcm)로 암호화해 싣는다(열쇠 없는 예전 구독은 내용 없이). 알림 간격 30초 → 5초.
+- lib/board-server.js: 대기 알림에 세션 제목(60자)·마지막 말 한 줄(80자)을 싣고, 구독할 때 받은 열쇠를 넘긴다.
+- public/app.js: 구독할 때(페이지를 열 때마다 포함) 열쇠도 보낸다.
+- public/sw.js: 실려 온 내용으로 보드에 다시 묻지 않고 바로 알림을 띄운다(이름 보이기 설정을 따른다). 내용이 없으면 예전처럼 묻는다.
+
 b06e49d0da3de978fece0b0052de29d4dfd82d48e5282560b5f3509ecda41233  lib/auth.js
-273cb82a7c666df33e919950773ce1408697f5bd4ae137b8d94e5238b6c1ebef  lib/board-server.js
+d3f8856e8410f04ca32aa85ef20c27b6f9e1c8fe24ae9cf071a293867b0181d5  lib/board-server.js
 648270fe2cc41b7f03485073d39e66ae2fd216a007532ff3ce3997c6d81cb6df  lib/board.js
 acf0958020760aa37ffc90e44441e6af47a1850422699453d67683780a9c1dd7  lib/commits.js
 63b6ce9c5fb7f5e839da401ecc8e2c5f0d135246e72fd6484b4bd9f7f1f5e477  lib/config.js
 6d7e126ccc6967cfb5add6af22bd083a324fb48b4e593dde88c361ec6d0157aa  lib/discover.js
 4f966b007daf653a4dd8bb80add0960c22844433c8c424e71b84e984f470af44  lib/i18n.js
-ac6ccfb210bbd6fdd2fa3e438c3b12d450303e799399db54fa7fe86a2ca77f52  lib/push.js
+0c5f86c855fd6ee839d507e8d66655d1bc2846825fd6afc7484a3a8bac032dfd  lib/push.js
 991643bbac94e034ba7f1ee927834fd31518d82c6aeef048368a3e33b2f3aae1  lib/remotes.js
 c78fd1abd0700a5d4933a150b4de28d318204c17db361ebbce5df3fefb546dbd  lib/transcript.js
 940561a24b99eccca41d02cbd0ef4b3d14795bc48eb8ca1b6aebd81f84bf4fa5  public/app.css
-b9cc587f0d108bf5208c2d3546b5c41430b42dcd009fac6414b760b750cd74a1  public/app.js
+83248d7cb393d3f25b506bc6c592f33d7ff0ecc87afe3ee25d35ca8768748b25  public/app.js
 b374b7fae2524d1c0a4c5300f85a899d654bbf7a0b3576854b6f9f843ea6064f  public/badge-96.png
 f2d094df22495b23038ebd9fee6e155769407f35efdd0ae02475c6e77164e65e  public/icon-192.png
 280ff61bcd81363c101236b0d7fd31c929bcc2ace64c91821575aecccbf5d1d4  public/icon.svg
 197a04222115de2945a9f4b30162420f235705892166c02d2fb3d5f33b35e5ec  public/index.html
 3f983a2b6f24039b5197b2044cf4338148646116f970b18672cd48489f823094  public/manifest.webmanifest
-71aaa7867dda5f4f4caeea406438e7cad97a21648eefcd30aa11e0f6571fb663  public/sw.js
+1c141020922a72d23d3f6618a7df920eba8004e5106adf910fcd47e1d2ae0766  public/sw.js
 8abc3d400016527c1b2d249aac352e0f56e33cc452fbb18dea73592395ea2796  public/theme.js

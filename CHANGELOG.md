@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.63.0
+
+- Phone board notifications now say which session is waiting and its last line (the session title up to 60 characters and the last line up to 80), when *Session names in notifications* is on; otherwise they still show only the count. The text travels encrypted for that phone only (Web Push aes128gcm), so the push service cannot read it, and the phone shows it at once instead of first asking the board over Tailscale. The text is cut short and secrets are already masked. A phone subscribed before this version sends its keys the next time the board page is opened; until then it gets the old notification without text.
+- A second waiting session within 30 seconds of the last notification waited up to 30 seconds for its own; the gap is now 5 seconds.
+- These two changes were made in the copied board (`board/`) because the session-board repository could not be reached; `board/SOURCE.txt` lists the changed files and must be carried back to session-board.
+- The phone board's push notification came 10 to 20 seconds late even with `phoneBoard.pushDelaySeconds` set to 1. The board looks at waiting sessions only when it reads them, every 10 seconds, so a new wait was seen up to 10 seconds late and the push waited for the read after the delay, another 10 seconds. The board now reads right after a waiting marker appears in `attentionMarkerDir` and once more when the push delay has passed. Reads that change no marker do not start another read.
+
 ## 0.62.9
 
 - `wt-orch open` refused a fourth worker with *already has 3 open workers* even with `orchestration.maxWorkers` set to 4, while `wt-orch list` showed *3/4*. The command checked against the default before asking the extension; it now uses the limit the extension last wrote for that leader, and the extension still makes the final check.

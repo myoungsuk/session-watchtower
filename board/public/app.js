@@ -1446,7 +1446,7 @@
       const sub = reg && (await reg.pushManager.getSubscription());
       if (sub && Notification.permission === 'granted') {
         // 서버가 구독을 잃었을 수 있으므로(설정 폴더 삭제 등) 열 때마다 다시 알려 둔다
-        await postJson('/api/push/subscribe', { endpoint: sub.endpoint });
+        await postJson('/api/push/subscribe', { endpoint: sub.endpoint, keys: (sub.toJSON() || {}).keys });
         S.push.state = 'on';
         savePushPrefs();
       } else S.push.state = 'off';
@@ -1468,7 +1468,7 @@
       const old = await reg.pushManager.getSubscription();
       if (old) await old.unsubscribe();
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(info.key) });
-      await postJson('/api/push/subscribe', { endpoint: sub.endpoint });
+      await postJson('/api/push/subscribe', { endpoint: sub.endpoint, keys: (sub.toJSON() || {}).keys });
       S.push.state = 'on';
       showToast(t('이 기기로 알림을 받습니다. "시험"으로 확인해 보세요.'));
     } catch (e) {

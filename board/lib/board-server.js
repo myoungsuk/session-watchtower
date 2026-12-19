@@ -104,13 +104,23 @@ function createBoardServer(cfg, opts = {}) {
     fullState(B.parseWin(null)).then((st) => {
       if (!cfg.pushDelayS) return;
       const keys = new Set(st.attention.map((a) => a.sid + ':' + a.since));
-      if (notifier.step(keys) && push.list().length) firePush('wait');
+      if (notifier.step(keys) && push.list().length) firePush('wait', null, waitPayload(st));
     }).catch((e) => log.error('push check failed', e));
   }
-  function firePush(kind, only) {
+  // 알림에 실을 짧은 내용(기기 열쇠로 암호화해 보낸다): 가장 최근에 기다리기 시작한 세션의 제목과 마지막 말 한 줄.
+  // 글은 기록에서 읽을 때 이미 비밀값을 가린 것이고, 여기서 더 줄인다. 이름을 보일지는 휴대폰 설정(sw.js)이 정한다
+  function waitPayload(st) {
+    const all = (st.attention || []).slice().sort((a, b) => (b.since || 0) - (a.since || 0));
+    const fresh = all.filter((a) => Date.now() - (a.since || 0) < 12 * 3600e3);
+    const list = fresh.length ? fresh : all;
+    const cut = (t, n) => { const v = String(t || '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v; };
+    const a = list[0];
+    return { v: 1, kind: 'wait', label: cut(st.label, 30), n: list.length, at: Date.now(), ...(a ? { sid: a.sid, host: cut(a.host, 30), title: cut(a.title, 60), text: cut(a.text, 80) } : {}) };
+  }
+  function firePush(kind, only, payload) {
     lastPush = { kind, at: Date.now() };
     const live = new Set(store.devices().map((d) => d.id));
-    return push.sendAll(live, only).then((r) => {
+    return push.sendAll(live, only, payload || { v: 1, kind, label: String(cfg.label || '').slice(0, 30), at: Date.now() }).then((r) => {
       log.info(`push ${kind}: ${r.results.map((x) => x.host + ' ' + x.status).join(', ') || '보낼 곳 없음'}${r.removed ? ` (구독 ${r.removed}개 지움)` : ''}`);
       return r;
     }).catch((e) => { log.error('push failed', e); return { results: [], removed: 0 }; });
@@ -244,7 +254,7 @@ function createBoardServer(cfg, opts = {}) {
     let body;
     try { body = await readBody(req); } catch { return json(res, 400, { error: 'bad body' }); }
     if (p === '/api/push/subscribe') {
-      return push.subscribe(dev, body.endpoint) ? json(res, 200, { ok: true }) : json(res, 400, { error: 'unsupported push service' });
+      return push.subscribe(dev, body.endpoint, body.keys) ? json(res, 200, { ok: true }) : json(res, 400, { error: 'unsupported push service' });
     }
     if (p === '/api/push/unsubscribe') return json(res, 200, { removed: push.unsubscribe(dev, typeof body.endpoint === 'string' ? body.endpoint : null) });
     if (p === '/api/push/test') {
