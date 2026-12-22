@@ -466,6 +466,7 @@ All settings start with `claudeSessionChanges.`
 | `contextSizeScope` | workspace | Which open sessions the conversation-size item counts: `workspace` (only sessions started in this window's folders) or `all`. |
 | `archiveAfter` | Same as Claude Code | When a quiet session moves to Archived: same as Claude Code, 1 to 30 days, or never. |
 | `sessionListDays` | 90 | List this folder's sessions from the last N days even when they are not running (0 = only running sessions and sessions with changes in the time range). |
+| `hideProgramSessions` | false | Hide sessions that a program ran (`claude -p` or the Agent SDK) from the Sessions view, as Claude Code's own list does. Sessions in a group or open in a terminal stay visible. |
 | `includeCodex` | true | Also show Codex sessions. |
 | `attentionMarkerDir` | `~/.cache/claude-attention` | Folder of approval-hook marker files (empty = off). |
 

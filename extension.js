@@ -74,6 +74,7 @@ function cfg() {
     overlapIgnore: Array.isArray(c.get('overlapIgnore')) ? c.get('overlapIgnore').map(String) : ['**/.claude/projects/*/memory/**'],
     notifyStuckMinutes: Math.max(0, Number(c.get('notifyStuckMinutes', 10)) || 0),
     explorerMarks: c.get('explorerMarks', true) !== false,
+    hideProgramSessions: c.get('hideProgramSessions', false) === true,
     boardPageSize: Math.min(200, Math.max(5, Number(c.get('boardPageSize', 20)) || 20)),
     archiveAfter: String(c.get('archiveAfter', 'claude')),
     statusBar: c.get('statusBar', true) !== false,
@@ -3165,7 +3166,11 @@ function rebuildSessions() {
   const withFiles = new Set(model.filter((m) => m.files.length || m.unresolved.length).map((m) => m.sid));
   // 제목도 첫 질문도 없는 세션(화면에는 ID 글자로만 보임)은 실행 중이거나 바꾼 파일이 있을 때만 보여 준다
   const blank = (s) => s.titleSource === 'id' && !s.alive && !withFiles.has(s.sid);
-  const listed = sorted.filter((s) => !blank(s) && (inWorkspace(s) || s.alive || s.lastActivity >= since || withFiles.has(s.sid)));
+  // 프로그램이 돌린 세션 숨기기(설정). 그룹에 넣은 것과 지금 터미널에서 이어 연 것은 보여 준다
+  const inTeam = new Set(loadGroups().groups.flatMap((g) => Object.keys(g.members)));
+  const hidePrograms = cfg().hideProgramSessions;
+  const byProgram = (s) => hidePrograms && s.programmatic && !s.alive && !inTeam.has(s.sid);
+  const listed = sorted.filter((s) => !blank(s) && !byProgram(s) && (inWorkspace(s) || s.alive || s.lastActivity >= since || withFiles.has(s.sid)));
   // 날 수로 보관함에 보내는 것은 이 폴더 세션만(Claude Code 목록과 같은 범위). 직접 보관은 어느 폴더든 된다
   const hidden = new Set(listed.filter((s) => archiveReason(s, archive, inWorkspace(s) ? days : 0)).map((s) => s.sid));
   sessionsModel = listed.filter((s) => !hidden.has(s.sid));

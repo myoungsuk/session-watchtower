@@ -12,7 +12,7 @@ const HOME = os.homedir();
 const PROJECTS = path.join(HOME, '.claude', 'projects');
 const REGISTRY = path.join(HOME, '.claude', 'sessions');
 const CODEX_SESSIONS = path.join(HOME, '.codex', 'sessions');
-const CACHE_VERSION = 9; // 7: Codex 마지막 활동 시각을 기록 시각으로(설정 기록은 뺌). 8: 셸 변경에 명령 시작 시각(from)을 적어 그 사이 git이 바꾼 파일을 거른다. 9: 명령에 파일 이름이 있는지(named)를 적어 그 사이 다른 세션이 고친 파일을 거른다
+const CACHE_VERSION = 10; // 7: Codex 마지막 활동 시각을 기록 시각으로(설정 기록은 뺌). 8: 셸 변경에 명령 시작 시각(from)을 적어 그 사이 git이 바꾼 파일을 거른다. 9: 명령에 파일 이름이 있는지(named)를 적어 그 사이 다른 세션이 고친 파일을 거른다. 10: 처음부터 다 읽은 세션에도 프로그램 표시(programmatic)를 적는다
 const CACHE_VERSION_OLD_NOTE = 6; // 4: 마지막 대화 시각(lastMsgTs)·목록용 요약 읽기 추가 — 옛 저장 파일은 버리고 한 번 새로 읽음
 const CACHE_SAVE_MS = 20000;
 const CODEX_ACTIVE_MS = 90000;
@@ -416,7 +416,7 @@ function newFileState(d) {
     lastMsgTs: 0, // 마지막 대화 시각(파일이 바뀐 시각과 다르다)
     titleSearched: false,
     metaOnly: false, // 목록용 요약만 읽은 상태(변경 기록 없음)
-    programmatic: false, // 프로그램이 돌린 세션(SDK). Claude Code 세션 목록에는 나오지 않는다
+    programmatic: null, // null = 아직 모름. 프로그램이 돌린 세션(SDK). Claude Code 세션 목록에는 나오지 않는다
     bgTools: [], // 최근 백그라운드로 시작한 도구 호출 [ID, 설명](끊김 알림에 작업 이름을 붙인다)
     cut: null, // 끊긴 뒤 아직 답이 없는 백그라운드 작업 { ts: 마지막 끊김 알림 시각, what: [작업 설명] }
   };
@@ -494,14 +494,19 @@ function seekByTime(fd, size, sinceMs, minBytes) {
   return lo;
 }
 
+// 기록에 처음 나오는 entrypoint로 정한다
+function markProgrammatic(st, buf) {
+  const ep = buf.indexOf(K_ENTRY);
+  if (ep >= 0) st.programmatic = buf.toString('latin1', ep + K_ENTRY.length, ep + K_ENTRY.length + 4) === 'sdk-';
+}
+
 // 파일 맨 앞에서 첫 질문·작업 폴더만 읽는다(변경 기록은 만들지 않음)
 function scanHead(st, fd, bytes) {
   const buf = Buffer.allocUnsafe(bytes);
   const n = fs.readSync(fd, buf, 0, bytes, 0);
   if (n <= 0) return 0;
   // Claude Code는 SDK로 돌린 세션(entrypoint sdk-cli·sdk-ts·sdk-py)을 세션 목록에서 뺀다
-  const ep = buf.indexOf(K_ENTRY);
-  if (ep >= 0 && ep < n) st.programmatic = buf.toString('latin1', ep + K_ENTRY.length, ep + K_ENTRY.length + 4) === 'sdk-';
+  markProgrammatic(st, buf.subarray(0, n));
   let start = 0;
   let idx;
   while ((idx = buf.indexOf(NL, start)) !== -1 && idx < n) {
@@ -1659,6 +1664,7 @@ function scanAppended(st, sinceMs, seekMinBytes) {
       let start = 0;
       let idx;
       while ((idx = chunk.indexOf(NL, start)) !== -1) {
+        if (st.programmatic === null && st.agent !== 'codex') markProgrammatic(st, chunk.subarray(start, idx));
         handleLine(st, chunk.subarray(start, idx), chunkStart + start);
         start = idx + 1;
       }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.63.5
+
+- New setting `hideProgramSessions` (off by default): hides sessions that a program ran (`claude -p` or the Agent SDK) from the Sessions view, including Archived, as Claude Code's own list does. Sessions you put in a group and sessions you have open in a terminal stay visible, and the files they changed still show in the Changed files view.
+- A session whose log was read from its first line was not recognized as run by a program, so the phone board listed closed ones it meant to leave out. Logs are read once from scratch after this update.
+
 ## 0.63.4
 
 - Clicking a session that a program had run (`claude -p` or the Agent SDK) opened an empty new conversation. Claude Code leaves these sessions out of its list and does not find them by ID either, so its tab starts a new one. They now continue in a terminal in the session's folder (`claude --resume`), and a second click brings that terminal forward instead of starting the conversation twice. All other sessions still open in a Claude Code tab.

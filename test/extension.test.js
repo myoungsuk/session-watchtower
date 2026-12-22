@@ -361,6 +361,41 @@ test('프로그램(SDK)이 돌린 세션은 Claude Code 탭이 못 여니 그 �
   await waitFor(() => !has(SDK) && !has(CLI), '시험용 세션 지움');
 });
 
+test('hideProgramSessions를 켜면 프로그램이 돌린 세션을 목록과 보관함에서 숨긴다(그룹에 넣은 세션·터미널에서 이어 연 세션은 보임)', async () => {
+  const ids = ['5d4b0000-7777-4777-8777-00000000000a', '5d4b0000-7777-4777-8777-00000000000b', '5d4b0000-7777-4777-8777-00000000000c'];
+  const [SDK, LIVE, CLI] = ids;
+  const write = (sid, entrypoint) => fx.claudeSession(home, project, sid, [{ ...fx.rec.user(project, Date.now() - 1000, 'run ' + entrypoint), entrypoint }]);
+  const files = [write(SDK, 'sdk-py'), write(LIVE, 'sdk-cli'), write(CLI, 'cli')];
+  const regFile = path.join(home, '.claude', 'sessions', process.pid + '.json');
+  const regBefore = fs.existsSync(regFile) ? fs.readFileSync(regFile) : null; // 다른 시험이 쓰는 실행 중 표시는 끝나고 되돌린다
+  fx.registerSession(home, process.pid, LIVE, { status: 'idle', cwd: project, entrypoint: 'cli', name: 'x', nameSource: 'derived' });
+  const refresh = () => stub.commands.get('claudeSessionChanges.refresh')();
+  const shown = () => { const p = web.lastPayload(); return ids.map((sid) => ['mine', 'archived'].find((k) => (p[k] || []).some((r) => r.sid === sid)) || '-').join(' '); };
+  await refresh();
+  await waitFor(() => shown() === 'mine mine mine', '기본값은 다 보인다');
+  stub.changeConfig('hideProgramSessions', true);
+  await waitFor(() => shown() === '- mine mine', '프로그램 세션만 숨김');
+  const groupsFile = path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json');
+  const groupsBefore = fs.existsSync(groupsFile) ? fs.readFileSync(groupsFile) : null;
+  fs.mkdirSync(path.dirname(groupsFile), { recursive: true });
+  fs.writeFileSync(groupsFile, JSON.stringify({ groups: [{ id: 'gprog', name: 'Bots', members: { [SDK]: { role: 'worker' } } }] }));
+  await refresh();
+  await waitFor(() => (web.lastPayload().teams || []).some((t) => t.rows.some((r) => r.sid === SDK)), '그룹에 넣은 세션은 보인다');
+  if (groupsBefore) fs.writeFileSync(groupsFile, groupsBefore); else fs.unlinkSync(groupsFile);
+  await refresh();
+  await waitFor(() => shown() === '- mine mine', '그룹에서 빼면 다시 숨김');
+  web.send({ type: 'archive', sid: SDK });
+  await refresh();
+  assert.strictEqual(shown(), '- mine mine', '보관한 것도 숨긴다');
+  stub.changeConfig('hideProgramSessions', false);
+  await waitFor(() => shown() === 'archived mine mine', '끄면 다시 보인다');
+  web.send({ type: 'unarchive', sid: SDK });
+  for (const f of files) fs.unlinkSync(f);
+  if (regBefore) fs.writeFileSync(regFile, regBefore); else fs.unlinkSync(regFile);
+  await refresh();
+  await waitFor(() => shown() === '- - -', '시험용 세션 지움');
+});
+
 test('세션을 누르면 Claude 대화 열기, 새 세션 열기', async () => {
   stub.calls.length = 0;
   web.send({ type: 'open', sid: SID_A });

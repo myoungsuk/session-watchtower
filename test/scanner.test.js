@@ -290,6 +290,7 @@ test('프로그램이 돌린 세션(SDK)은 옛 세션 목록에 넣지 않는�
   assert.ok(!find(S.createModel().scan({ ...base(), listDays: 14, workspaceDirs: [project] }), sid), '목록에는 없어야 함');
   const wide = find(S.createModel().scan({ ...base(), lookbackHours: 72, listDays: 14, workspaceDirs: [project] }), sid);
   assert.ok(wide && wide.changes.some((c) => c.path === touched), '보는 기간 안에 파일을 바꿨으면 그대로 보여 준다');
+  assert.strictEqual(wide.programmatic, true, '기록을 처음부터 다 읽은 세션도 프로그램 표시가 있다');
 });
 
 test('작업 중인 세션이 고친 파일이 디스크에서 방금 바뀌면 알려 준다(스크립트로 고친 경우)', () => {
