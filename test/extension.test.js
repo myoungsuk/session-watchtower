@@ -183,6 +183,51 @@ test('세션 창 화면 코드가 문법 오류 없이 읽힌다', () => {
   assert.doesNotMatch(m[1], /function ring\(|function ctxSection\(|class="crow/, '세션 창에는 대화 크기를 그리지 않는다');
 });
 
+test('마우스를 두고 목록이 다시 그려져도 그 자리 줄에 단추가 바로 나온다(보관을 이어 누를 때 대화가 열리지 않게)', () => {
+  // 브라우저는 마우스가 움직이지 않으면 :hover를 늦게 바꾼다. 화면 코드가 마우스 자리의 줄에 스스로 표시(under)를 붙이는지 본다
+  const html = web.view.webview.html;
+  assert.match(html, /\.row\.under \.act[^{]*\{ display: inline-flex; \}/, '표시가 붙은 줄은 단추를 보인다');
+  const el = () => {
+    const names = new Set();
+    const on = {};
+    return new Proxy({ on, names, dataset: {}, style: {}, value: '', hidden: false, addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: () => null, setAttribute() {}, classList: { add: (n) => names.add(n), remove: (n) => names.delete(n), toggle() {}, contains: (n) => names.has(n) } },
+      { get: (o, k) => (k in o ? o[k] : undefined), set: (o, k, v) => { o[k] = v; return true; } });
+  };
+  const byId = {};
+  const win = {};
+  const rowEl = el();
+  rowEl.closest = (q) => (q === '.row' ? rowEl : null);
+  const at = [];
+  const sent = [];
+  const documentElement = el();
+  const document = Object.assign(el(), { documentElement, body: el(), getElementById: (id) => byId[id] || (byId[id] = el()), elementFromPoint: (x, y) => { at.push([x, y]); return rowEl; } });
+  const sandbox = { document, window: { addEventListener: (t, f) => { win[t] = f; } }, requestAnimationFrame() {}, setTimeout, clearTimeout, console, acquireVsCodeApi: () => ({ getState: () => undefined, setState() {}, postMessage: (m) => sent.push(m.type) }) };
+  new vm.Script(/<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)[1]).runInNewContext(sandbox);
+  const render = () => win.message({ data: { type: 'render', payload: web.lastPayload() } });
+  render();
+  assert.ok(!rowEl.names.has('under'), '마우스가 창에 없으면 표시하지 않는다');
+  byId.root.on.mousemove({ clientX: 280, clientY: 90 });
+  render();
+  assert.deepStrictEqual(at, [[280, 90]], '마지막 마우스 자리의 줄을 찾는다');
+  assert.ok(rowEl.names.has('under'), '다시 그린 뒤 그 줄에 표시');
+  byId.root.querySelectorAll = () => [rowEl];
+  byId.root.on.mousemove({ clientX: 280, clientY: 120 });
+  assert.ok(!rowEl.names.has('under'), '마우스가 움직이면 브라우저에 맡긴다');
+  documentElement.on.mouseleave({});
+  render();
+  assert.ok(!rowEl.names.has('under'), '마우스가 창을 떠나면 표시하지 않는다');
+  // 단추를 누른 자리에서 다음 클릭이 줄에 닿아도(스크롤 막대가 사라져 단추가 밀림) 대화를 열지 않는다
+  const btn = { dataset: { act: 'archive', sid: SID_A } };
+  rowEl.dataset = { open: '1', sid: SID_A };
+  const click = (hit, x, y) => byId.root.on.click({ clientX: x, clientY: y, stopPropagation() {}, preventDefault() {}, target: { closest: (q) => (q === '.row' ? rowEl : hit) } });
+  sent.length = 0;
+  click(btn, 280, 90);
+  click(null, 281, 90);
+  assert.deepStrictEqual(sent, ['archive'], '같은 자리의 줄 클릭은 무시');
+  click(null, 60, 90);
+  assert.deepStrictEqual(sent, ['archive', 'open'], '다른 자리를 누르면 대화를 연다');
+});
+
 test('상태 표시줄 대화 크기: 사용량 바로 오른쪽, 열린 세션 중 가장 찬 값, 마우스를 올리면 세션마다 표, 누르면 골라 열기, 설정으로 끔', async () => {
   // 프로세스가 없는(끝난) 세션: 마지막 응답 19만 토큰(95%). 열린 세션만 세므로 빠져야 한다(다른 시험의 목록 순서를 건드리지 않게 여기서만 만들고 끝에 지운다)
   const refresh = () => stub.commands.get('claudeSessionChanges.refresh')();

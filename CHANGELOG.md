@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.63.3
+
+- Pressing *Archive* several times in a row without moving the mouse could open a session instead of archiving it. The buttons of a row show only under the mouse, and after the list is drawn again the browser notices the row under a still mouse late, so the click went to the row. The list now shows the buttons of the row under the mouse as soon as it is drawn. A click on a row at the very spot where a button was just pressed no longer opens the session either (the buttons move sideways when the scroll bar disappears).
+
 ## 0.63.2
 
 - *Hand off* starts the new session with the newest model of the same family. It used to pass on the old session's exact model ID, so a conversation on Opus 5.5 stayed on 5.5 after every hand-off. The copy that writes the handoff note still uses the old model, so it keeps reusing the old session's prompt cache. A session on a model outside the Claude families keeps its model ID.

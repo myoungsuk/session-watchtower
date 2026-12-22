@@ -3765,8 +3765,8 @@ function sessionsHtml(webview) {
   .meta { flex-shrink: 0; font-size: 12px; color: var(--vscode-descriptionForeground); }
   /* 단추는 마우스를 올린 줄에서만 시간 자리에 나온다(평소에는 자리를 차지하지 않아 제목이 덜 잘린다. Claude 세션 목록과 같은 방식) */
   .act { flex-shrink: 0; display: none; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); cursor: pointer; }
-  .row:hover .act, .row:focus-visible .act, .row:has(.act:focus-visible) .act { display: inline-flex; }
-  .row:hover .meta, .row:focus-visible .meta, .row:has(.act:focus-visible) .meta { display: none; }
+  .row:hover .act, .row.under .act, .row:focus-visible .act, .row:has(.act:focus-visible) .act { display: inline-flex; }
+  .row:hover .meta, .row.under .meta, .row:focus-visible .meta, .row:has(.act:focus-visible) .meta { display: none; }
   .act:hover { background: var(--vscode-toolbar-hoverBackground); }
   .sact { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
   .sact:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
@@ -4073,10 +4073,27 @@ function sessionsHtml(webview) {
     if (filtering && !shown) h = '<div class="msg">' + esc(strings.noMatch) + '</div>';
     if (p.reading) h += '<div class="msg">' + esc(p.reading) + '</div>';
     root.innerHTML = h;
+    markUnder();
   }
+  // 마우스를 가만히 두고 목록이 다시 그려지면 브라우저가 :hover를 늦게 바꾼다. 그 사이 보관을 이어 누르면 단추가 숨어 있어
+  // 줄이 눌리고 대화가 열렸다(0.63.2까지). 그래서 마지막 마우스 자리의 줄에 직접 표시하고, 마우스가 움직이면 :hover에 맡긴다.
+  let mouse = null;
+  // 목록이 짧아져 스크롤 막대가 사라지면 단추가 옆으로 밀려 같은 자리 클릭이 줄에 닿는다. 방금 단추를 누른 자리의 줄 클릭은 대화를 열지 않는다
+  let pressedAt = null;
+  const clearUnder = () => root.querySelectorAll('.row.under').forEach((r) => r.classList.remove('under'));
+  function markUnder() {
+    clearUnder();
+    const el = mouse && document.elementFromPoint(mouse.x, mouse.y);
+    const r = el && el.closest('.row');
+    if (r) r.classList.add('under');
+  }
+  root.addEventListener('mousemove', (e) => { mouse = { x: e.clientX, y: e.clientY }; clearUnder(); });
+  document.documentElement.addEventListener('mouseleave', () => { mouse = null; pressedAt = null; clearUnder(); });
   root.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]');
-    if (btn) { e.stopPropagation(); e.preventDefault(); vscode.postMessage({ type: btn.dataset.act, sid: btn.dataset.sid, team: btn.dataset.team }); return; }
+    if (btn) { pressedAt = { x: e.clientX, y: e.clientY }; e.stopPropagation(); e.preventDefault(); vscode.postMessage({ type: btn.dataset.act, sid: btn.dataset.sid, team: btn.dataset.team }); return; }
+    if (pressedAt && Math.abs(e.clientX - pressedAt.x) < 5 && Math.abs(e.clientY - pressedAt.y) < 5) return;
+    pressedAt = null;
     const r = e.target.closest('.row');
     if (r && r.dataset.open) vscode.postMessage({ type: 'open', sid: r.dataset.sid });
   });
