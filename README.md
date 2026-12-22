@@ -94,7 +94,7 @@ No value goes past the model's context window. Hover the session row in the Sess
 - **Hover a row** for its buttons: rename, review all changes, show changed files, archive.
 - **A shaded row with a bar on the left** is the conversation you have in front of you: the Claude Code tab that is showing in this window (one per editor group; tabs behind it are not marked).
 
-Sessions of this folder are listed even when nothing is running, for example right after a restart. Sessions from other folders are grouped under **Other folders**. Claude Code opens a conversation only in a window with its folder open, so clicking one brings up that folder's VS Code window and opens the conversation there; when no window has that folder, Watchtower asks before opening a new one. Sessions that ran in a git worktree made by Claude Code are grouped under their repository with a *worktree* tag.
+Sessions of this folder are listed even when nothing is running, for example right after a restart. Sessions from other folders are grouped under **Other folders**. Claude Code opens a conversation only in a window with its folder open, so clicking one brings up that folder's VS Code window and opens the conversation there; when no window has that folder, Watchtower asks before opening a new one. A session that a program ran (`claude -p` or the Agent SDK) cannot be opened in a Claude Code tab, so it continues in a terminal instead. Sessions that ran in a git worktree made by Claude Code are grouped under their repository with a *worktree* tag.
 
 The status bar shows the same counts for this folder (working, waiting, just finished) and turns to a warning color while a session waits for you.
 

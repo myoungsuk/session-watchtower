@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.63.4
+
+- Clicking a session that a program had run (`claude -p` or the Agent SDK) opened an empty new conversation. Claude Code leaves these sessions out of its list and does not find them by ID either, so its tab starts a new one. They now continue in a terminal in the session's folder (`claude --resume`), and a second click brings that terminal forward instead of starting the conversation twice. All other sessions still open in a Claude Code tab.
+
 ## 0.63.3
 
 - Pressing *Archive* several times in a row without moving the mouse could open a session instead of archiving it. The buttons of a row show only under the mouse, and after the list is drawn again the browser notices the row under a still mouse late, so the click went to the row. The list now shows the buttons of the row under the mouse as soon as it is drawn. A click on a row at the very spot where a button was just pressed no longer opens the session either (the buttons move sideways when the scroll bar disappears).

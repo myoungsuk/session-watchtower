@@ -4156,6 +4156,28 @@ async function openCodexSession(s) {
   term.sendText('codex resume ' + id, true);
 }
 
+// 프로그램(claude -p·Agent SDK)이 돌린 세션인지 기록 앞부분의 entrypoint로 본다. 이 확장이 만든 세션은 만든 뒤 표시를 바꾸므로 열 때 다시 읽는다
+function ranByProgram(s) {
+  if (!s.file) return false;
+  let fd;
+  try {
+    fd = fs.openSync(s.file, 'r');
+    const buf = Buffer.alloc(65536);
+    const m = /"entrypoint":"([^"]*)"/.exec(buf.toString('latin1', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+    return !!m && m[1].startsWith('sdk-');
+  } catch { return false; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+// Claude Code 탭은 프로그램이 돌린 세션을 목록에서 빼고, ID를 줘도 못 찾아 빈 새 대화를 연다(2.1.354에서 확인).
+// 터미널의 claude --resume은 ID를 주면 이런 세션도 이어 연다. 이미 연 터미널이 있으면 그것을 앞으로 가져온다(같은 대화를 두 번 띄우지 않게)
+function openInClaudeTerminal(s) {
+  if (!s.cwd || !fs.existsSync(s.cwd)) return vscode.window.showInformationMessage(L('The folder of "{0}" is not there anymore: {1}', s.title, s.cwd));
+  const shellArgs = ['--resume', s.sid];
+  const term = (vscode.window.terminals || []).find((t) => !t.exitStatus && String((t.creationOptions || {}).shellArgs) === String(shellArgs))
+    || vscode.window.createTerminal({ name: 'Claude · ' + String(s.title).replace(/\s+/g, ' ').slice(0, 24), cwd: s.cwd, shellPath: claudeBin(), shellArgs });
+  return term.show();
+}
+
 // Claude Code 세션 목록에서 행을 누를 때와 같은 명령(claude-vscode.editor.open)을 부른다.
 // 인자 순서(세션 ID, 첫 프롬프트, 열 위치, 묶음 ID, 전체 편집기, 옵션)는 Claude Code 2.1.322 기준이라 판이 바뀌면 달라질 수 있다.
 async function openClaudeSession(arg) {
@@ -4163,6 +4185,7 @@ async function openClaudeSession(arg) {
   if (!sid) return;
   const s = raw.find((x) => x.sid === sid) || { sid, title: sid.slice(0, 8) };
   if (s.agent === 'codex' || sid.startsWith('codex:')) return openCodexSession(s);
+  if (UUID_RE.test(sid) && ranByProgram(s)) return openInClaudeTerminal(s);
   if (!inWorkspace(s)) return handOff(s);
   try {
     await vscode.commands.executeCommand('claude-vscode.editor.open', sid, undefined, undefined, undefined, true, { programmatic: 'honor-preferred-location' });

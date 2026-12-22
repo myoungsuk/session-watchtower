@@ -325,6 +325,42 @@ test('다른 세션에 대화 보여 주기: 비밀값을 가린 Markdown 파일
   await waitFor(() => !web.lastPayload().mine.some((r) => r.sid === SID_SHARE), '시험용 세션 지움');
 });
 
+test('프로그램(SDK)이 돌린 세션은 Claude Code 탭이 못 여니 그 폴더의 터미널에서 이어 연다', async () => {
+  // Claude Code 탭에 entrypoint가 sdk-로 시작하는 세션 ID를 주면 대화를 못 찾고 빈 새 대화를 연다(2.1.354에서 확인)
+  const SDK = '5d4b0000-6666-4666-8666-00000000abcd';
+  const CLI = '5d4b0000-6666-4666-8666-00000000abce';
+  const tree = path.join(project, '.claude', 'worktrees', 'cost-fix');
+  fs.mkdirSync(tree, { recursive: true });
+  const write = (sid, entrypoint) => fx.claudeSession(home, tree, sid, [{ ...fx.rec.user(tree, Date.now() - 1000, 'run ' + entrypoint), entrypoint }]);
+  const files = [write(SDK, 'sdk-py'), write(CLI, 'cli')];
+  const has = (sid) => web.lastPayload().mine.some((r) => r.sid === sid);
+  await stub.commands.get('claudeSessionChanges.refresh')();
+  await waitFor(() => has(SDK) && has(CLI), 'worktree 세션 두 줄');
+  const terminals = () => stub.calls.filter((c) => c[0] === 'terminal').map((c) => c[1]);
+  const panel = () => stub.calls.filter((c) => c[0] === 'claude-vscode.editor.open').map((c) => c[1]);
+  ext._test.setClaudeBin('/opt/claude');
+  stub.calls.length = 0;
+  web.send({ type: 'open', sid: SDK });
+  await waitFor(() => terminals().length || panel().length, '열기');
+  assert.deepStrictEqual(panel(), [], 'Claude Code 탭(빈 새 대화)은 열지 않는다');
+  const t = terminals()[0];
+  assert.deepStrictEqual([t.opts.cwd, t.opts.shellPath, t.opts.shellArgs, t.shown], [tree, '/opt/claude', ['--resume', SDK], true]);
+  // 다시 누르면 같은 대화를 두 번 띄우지 않고 그 터미널을 앞으로 가져온다
+  stub.vscode.window.terminals = [{ ...t, creationOptions: t.opts, shown: false }];
+  web.send({ type: 'open', sid: SDK });
+  await waitFor(() => stub.vscode.window.terminals[0].shown, '열린 터미널 다시 보이기');
+  assert.strictEqual(terminals().length, 1);
+  delete stub.vscode.window.terminals;
+  // 같은 worktree라도 사람이 연 세션은 전처럼 Claude Code 탭에서 연다
+  web.send({ type: 'open', sid: CLI });
+  await waitFor(() => panel().length, 'Claude Code 탭');
+  assert.deepStrictEqual([panel(), terminals().length], [[CLI], 1]);
+  ext._test.setClaudeBin(null);
+  for (const f of files) fs.unlinkSync(f);
+  await stub.commands.get('claudeSessionChanges.refresh')();
+  await waitFor(() => !has(SDK) && !has(CLI), '시험용 세션 지움');
+});
+
 test('세션을 누르면 Claude 대화 열기, 새 세션 열기', async () => {
   stub.calls.length = 0;
   web.send({ type: 'open', sid: SID_A });
