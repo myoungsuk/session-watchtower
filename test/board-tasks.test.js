@@ -234,9 +234,15 @@ test('memoWaitingSection: 절이 없거나 비었으면 빈 글자', () => {
   for (const v of ['', null, undefined, '## 진행\n- a', '사용자 결정 대기\n- a', '## 결정 대기\n\n## 다음\n- a']) assert.strictEqual(memoWaitingSection(v), '', JSON.stringify(v));
 });
 
-test('modelShort: 모델 ID에서 짧은 이름', () => {
-  assert.strictEqual(modelShort('claude-opus-5-5'), 'opus');
-  assert.strictEqual(modelShort('claude-sonnet-5-5'), 'sonnet');
+test('modelShort: 모델 ID에서 짧은 이름과 판 번호', () => {
+  assert.strictEqual(modelShort('claude-opus-5-5'), 'opus 5.5');
+  assert.strictEqual(modelShort('claude-opus-5-6'), 'opus 5.6');
+  assert.strictEqual(modelShort('claude-sonnet-5-6[1m]'), 'sonnet 5.6');
+  assert.strictEqual(modelShort('claude-opus-5'), 'opus 5');
+  assert.strictEqual(modelShort('claude-haiku-4-5-20251001'), 'haiku 4.5', '날짜는 뺀다');
+  assert.strictEqual(modelShort('claude-sonnet-4-20250514'), 'sonnet 4', '날짜를 판 번호로 읽지 않는다');
+  assert.strictEqual(modelShort('claude-3-5-sonnet-20241022'), 'sonnet', '옛 이름 순서는 이름만');
+  assert.strictEqual(modelShort('opus'), 'opus', '별명은 그대로');
   assert.strictEqual(modelShort(''), '');
   assert.strictEqual(modelShort(undefined), '');
 });

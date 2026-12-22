@@ -2162,7 +2162,7 @@ async function boardPayload(id) {
         const z = s && s.alive ? contextGauge(ctxOf(s)) : null; // 대화 크기(답마다 다시 읽는 양): 길어지면 닫을 때라는 신호
         const zz = z ? orch.convSize(w.sid, (live.get(w.sid) || {}).cwd, HOME) : null; // 첫 답보다 10만 넘게 커졌는지(대장의 Large 줄과 같은 기준)
         const t = tokOf(w.sid);
-        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: w.model, state: orch.stateText(live, w), st: s ? stateOf(s).key : 'off', gauge: z && !z.compacted && !z.estimated ? gaugeBar(z) : null, size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', tok: tokText(t), tokTip: t ? tokensTip(t) : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
+        return { sid: w.sid, name: nameNow(w.sid, w.name), role: w.role || '', model: modelShort((s && s.context && s.context.model) || w.model), state: orch.stateText(live, w), st: s ? stateOf(s).key : 'off', gauge: z && !z.compacted && !z.estimated ? gaugeBar(z) : null, size: z ? z.text : '', big: !!(zz && zz.large), sizeTip: z ? z.tip : '', tok: tokText(t), tokTip: t ? tokensTip(t) : '', closed: !!w.closedAt, handoff: w.handoff || '', handoffShown: short(w.handoff), canOpen: !!s && !w.closedAt && canOpenSession(s) };
       }),
     };
     // 할 일: 하는 중·막힘과 오늘 바뀐 일은 펼치고, 그 전에 끝난 일(끝·실패)은 "지난 일"로 접는다(최근 20건)
@@ -2208,8 +2208,10 @@ async function boardPayload(id) {
   };
 }
 
-// 모델 ID를 카드에 보일 짧은 이름으로: claude-opus-5-5 → opus
+// 모델 ID를 카드에 보일 짧은 이름으로: claude-opus-5-6 → opus 5.6. 판 번호가 없는 별명(opus)은 그대로, 뒤의 날짜는 뺀다
 function modelShort(id) {
+  const v = /^claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/i.exec(String(id || ''));
+  if (v) return `${v[1].toLowerCase()} ${v[2]}${v[3] ? '.' + v[3] : ''}`;
   const m = /(opus|sonnet|haiku|fable|gpt-[\w.]+|o\d[\w-]*)/i.exec(String(id || ''));
   return m ? m[1].toLowerCase() : String(id || '').slice(0, 16);
 }
@@ -3532,7 +3534,7 @@ function sessionsPayload() {
     lgBusy: L('Working'), lgWaiting: L('Waiting for you (approval or answer)'), lgDone: L('Just finished (less than 10 minutes ago)'), lgIdle: L('Idle'), lgOff: L('Off (no Claude process)'),
     lgA: L('Created in this session'), lgM: L('Modified in this session'), lgD: L('Not on disk anymore (deleted)'), lgQ: L('Guessed from shell commands (not certain)'),
     lgTab: L('Shown in a tab right now'),
-    handoff: L('Hand off'), handoffTip: L('Hand off to a new session: a copy of this conversation writes a handoff note, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.'),
+    handoff: L('Hand off'), handoffTip: L('Hand off to a new session: a copy of this conversation writes a handoff note, then a new session with the newest model of the same family continues from it. Each reply here re-reads the whole conversation.'),
     cold: L('cold'), coldTip: L('No reply for over an hour: the prompt cache has expired, so the next reply re-sends the whole conversation at the higher cache-write price.'),
     lgGauge: L('Conversation growth since its first reply (yellow +50k, red +100k)'), lgCold: L('No reply for over an hour: the next reply re-sends the whole conversation'),
     thisFolder: L('This folder'), leadName: isKo() ? '대장' : 'Lead', leadTip: L('Lead of this group: takes the reports and gives the instructions'), roleFromBoard: L('Role from the team board (the lead changes it there)'), addToGroup: L('Put in a group'), removeFromGroup: L('Remove from group'), setRole: L('Set role'),
@@ -4436,7 +4438,7 @@ async function newClaudeSessionWithModel() {
 }
 
 // ---------- 새 세션으로 넘기기 ----------
-// 커진 대화는 답마다 그 크기를 다시 읽는다. 옛 대화의 복제본이 인계 글을 쓰면 같은 모델로 새 세션을 만들어 그 글을 첫 질문에 넣는다.
+// 커진 대화는 답마다 그 크기를 다시 읽는다. 옛 대화의 복제본이 인계 글을 쓰면 같은 계열의 최신 모델로 새 세션을 만들어 그 글을 첫 질문에 넣는다.
 // 복제본: claude -p --resume <옛 세션> --fork-session --no-session-persistence. 옛 기록 파일은 그대로이고 복제본은 저장되지 않는다
 // (2.1.347에서 확인). 같은 모델·같은 도구로 돌려 옛 세션의 프롬프트 캐시를 탄다(12-16 실측: 121k 읽기·2k 쓰기, 10초).
 // 복제가 실패하면 예전처럼 인계를 부탁하는 글을 클립보드에 넣고, 사용자가 옛 세션에 붙여 보낸다
@@ -4573,12 +4575,19 @@ function handoffModel(s) {
   return MODEL_ID_RE.test(m) ? m : 'opus';
 }
 
+// 새 세션의 모델: 옛 판 번호를 물려받지 않게 계열 별명(opus 등)으로 띄운다. 어느 판인지는 Claude Code가 정한다. 계열을 모르면 옛 ID 그대로
+function handoffNewModel(s) {
+  const m = handoffModel(s);
+  const f = /^claude-(opus|sonnet|haiku|fable)-\d/.exec(m);
+  return f ? f[1] : m;
+}
+
 async function finishHandoff(old, noteFile) {
   let note = '';
   try { note = fs.readFileSync(noteFile, 'utf8').trim(); } catch { /* 아래에서 알린다 */ }
   if (!note) return vscode.window.showWarningMessage(L('The handoff file {0} is empty or unreadable.', noteFile), { modal: true });
   const s = sessionBySid(old.sid) || old;
-  const model = handoffModel(s);
+  const model = handoffNewModel(s);
   const title = nextHandoffTitle(s.title);
   const made = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L('Starting the new session for "{0}"…', s.title) },
     () => createModelSession(model, title, s.cwd || mcpFolder(), '', handoffSetupPrompt(s, note, noteFile)));
@@ -6677,4 +6686,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { handoffNewModel, contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

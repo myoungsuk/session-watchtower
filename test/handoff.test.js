@@ -1,7 +1,7 @@
 'use strict';
 // 대화 크기 색(첫 답보다 커진 만큼)·식음 표시·"새 세션으로 넘기기" 시험.
 // 넘기기(0.62.0): 옛 대화를 저장하지 않는 복제본(claude -p --resume --fork-session --no-session-persistence)으로 열어 인계 글을 받고,
-// 같은 모델로 새 세션을 만들어(첫 질문에 인계 글을 넣어) 열고, 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다.
+// 같은 계열의 최신 모델로 새 세션을 만들어(첫 질문에 인계 글을 넣어) 열고, 그룹 자리·역할·대장 지위를 새 세션으로 옮긴다.
 // 복제가 실패하면 예전처럼 인계를 부탁하는 글을 클립보드에 넣고 옛 세션을 연다 → 인계 파일이 생기면 이어 간다
 const test = require('node:test');
 const assert = require('node:assert');
@@ -155,7 +155,7 @@ test('오케스트레이션이 켜진 그룹의 대장·대장이 연 일꾼 줄
   await waitFor(() => { const x = rowOf(OLD); return x && x.handoff === true; }, '장부에서 빠지면 단추가 돌아온다');
 });
 
-test('넘기기: 복제본이 쓴 인계 글 → 같은 모델 새 세션, 그룹 자리와 대장 지위를 옮긴다(붙여 넣기 없음)', async () => {
+test('넘기기: 복제본이 쓴 인계 글 → 같은 계열 최신 모델의 새 세션, 그룹 자리와 대장 지위를 옮긴다(붙여 넣기 없음)', async () => {
   stub.calls.length = 0;
   stub.state.clipboard = '';
   fs.rmSync(log, { force: true });
@@ -180,7 +180,7 @@ test('넘기기: 복제본이 쓴 인계 글 → 같은 모델 새 세션, 그�
   const [cwd, ...rest] = fs.readFileSync(log, 'utf8').split('\n');
   assert.strictEqual(cwd, project);
   const text = rest.join('\n');
-  assert.match(text, /--model\nclaude-opus-5-5\n/, '같은 모델');
+  assert.match(text, /--model\nopus\n/, '새 세션은 별명으로 띄운다: 옛 판(5.5)을 물려받지 않고 Claude Code가 아는 최신 판을 쓴다');
   assert.match(text, /This conversation was started by Session Watchtower to set its model\./, '첫 질문은 모델 정하기 질문으로 시작한다(시작 크기에서 빠진다)');
   assert.ok(text.includes('목표: 판 만들기'), '인계 글을 첫 질문에 넣는다');
   const title = fs.readFileSync(path.join(projDir, sid + '.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((o) => o.type === 'custom-title').pop().customTitle;
@@ -226,6 +226,15 @@ test('넘긴 세션 이름: 끝 번호를 하나씩 올린다', () => {
   assert.strictEqual(T.nextHandoffTitle('세션 워치타워 (2)'), '세션 워치타워 (3)');
   assert.strictEqual(T.nextHandoffTitle('세션 워치타워 (9)'), '세션 워치타워 (10)');
   assert.strictEqual(T.nextHandoffTitle('comibot-3'), 'comibot-3 (2)', '이름 끝 숫자는 건드리지 않는다');
+});
+
+test('넘긴 새 세션의 모델: 계열 별명, 계열을 모르면 옛 ID 그대로', () => {
+  const m = (model) => T.handoffNewModel({ context: { model } });
+  assert.strictEqual(m('claude-opus-5-5'), 'opus');
+  assert.strictEqual(m('claude-sonnet-5-6'), 'sonnet');
+  assert.strictEqual(m('claude-fable-5-2'), 'fable');
+  assert.strictEqual(m('my-gateway-model'), 'my-gateway-model');
+  assert.strictEqual(T.handoffNewModel({}), 'opus');
 });
 
 test('돌고 있을지 모르는 백그라운드 작업: 끝 알림이 없는 12시간 안의 것만', () => {

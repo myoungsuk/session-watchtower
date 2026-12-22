@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.63.2
+
+- *Hand off* starts the new session with the newest model of the same family. It used to pass on the old session's exact model ID, so a conversation on Opus 5.5 stayed on 5.5 after every hand-off. The copy that writes the handoff note still uses the old model, so it keeps reusing the old session's prompt cache. A session on a model outside the Claude families keeps its model ID.
+- The board shows the model version (*opus 5.6* instead of *opus*). A worker shows the model it really runs on, not the alias it was opened with.
+
 ## 0.63.1
 
 - The phone notification for a session whose turn just ended (the Stop hook's `dialog:done` marker) now says *finished* instead of *waiting for your answer*, and its text is the first line of the last answer (the heading in the first three lines, if there is one) instead of the name of the last tool. With session names hidden it says *Sessions that finished answering: n* when every waiting session finished. Permission prompts and real questions keep their old wording. The board page shows *Finished* for these sessions too.

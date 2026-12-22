@@ -681,7 +681,7 @@ test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보�
   assert.strictEqual(o.code, 0, o.err);
   const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '크기 일꾼' && !x.closedAt);
   liveSession(w.sid, '크기 일꾼');
-  const usage = (n) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { id: 'm' + n, role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 2, cache_read_input_tokens: n, output_tokens: 10 } }, timestamp: new Date().toISOString() }) + '\n';
+  const usage = (n) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { id: 'm' + n, model: 'claude-sonnet-5-6', role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 2, cache_read_input_tokens: n, output_tokens: 10 } }, timestamp: new Date().toISOString() }) + '\n';
   // 처음에는 작다: Large 줄이 없다
   fs.appendFileSync(path.join(projDir, w.sid + '.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: '크기 보기 시작' } }) + '\n' + usage(20000));
   fs.appendFileSync(path.join(projDir, LEADER + '.jsonl'), usage(60000));
@@ -717,6 +717,7 @@ test('대화 크기: wt-orch list와 보드 일꾼 칸에 보이고, 첫 답보�
     await new Promise((res) => setTimeout(res, 100));
   }
   const chip = p.ledger.workers.find((x) => x.sid === w.sid);
+  assert.strictEqual(chip.model, 'sonnet 5.6', '연 때 적은 별명이 아니라 기록에 남은 실제 판');
   assert.ok(chip && chip.big && /^190k \/ \d+k$/.test(chip.size), '보드 일꾼 칸에 크기와 경고: ' + JSON.stringify(chip));
   // 보드 일꾼 레인에도 옆 창과 같은 막대(0.61.0). 넘기기 단추는 두지 않는다(대장이 연 일꾼은 넘기기를 막는다)
   assert.ok(chip.gauge && ['lo', 'mid', 'hi'].includes(chip.gauge.level) && chip.gauge.w >= 0 && chip.gauge.text, '보드 일꾼 막대: ' + JSON.stringify(chip.gauge));

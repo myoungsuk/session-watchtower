@@ -589,7 +589,7 @@
   "A new session would start near {0}; hand this one off to save tokens.": "새 세션은 {0}쯤에서 시작하니, 새 세션으로 넘기면 토큰이 줄어듭니다.",
   "Hand off": "넘기기",
   "{0} · +{1} since start": "{0} · 시작보다 +{1}",
-  "Hand off to a new session: a copy of this conversation writes a handoff note, then a new session with the same model continues from it. Each reply here re-reads the whole conversation.": "새 세션으로 넘기기: 이 대화의 복제본이 인계 글을 쓰면, 같은 모델의 새 세션이 그 글을 받아 이어서 일합니다. 여기서는 답할 때마다 대화 전체를 다시 읽습니다.",
+  "Hand off to a new session: a copy of this conversation writes a handoff note, then a new session with the newest model of the same family continues from it. Each reply here re-reads the whole conversation.": "새 세션으로 넘기기: 이 대화의 복제본이 인계 글을 쓰면, 같은 계열 최신 모델의 새 세션이 그 글을 받아 이어서 일합니다. 여기서는 답할 때마다 대화 전체를 다시 읽습니다.",
   "The handoff note of \"{0}\" is already being written.": "\"{0}\"의 인계 글을 이미 쓰는 중입니다.",
   "Writing the handoff note for \"{0}\"…": "\"{0}\"의 인계 글을 쓰는 중…",
   "{0}s": "{0}초",
