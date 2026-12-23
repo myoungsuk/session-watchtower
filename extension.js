@@ -1565,7 +1565,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 공유 메모에 적습니다.' : '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 사용자에게 전해 달라고 합니다.');
     if (memo) r.push('일을 멈추거나 대화를 정리하기 전에 공유 메모의 "인계"에 넘길 내용을 짧게 적습니다.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
-    if (isLead && g.orch) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 일꾼마다 할 일에 맞는 역할을 직접 정하고(배포 역할은 주지 않음), 첫 메시지에 목표·완료 기준·먼저 읽을 파일을 주고, 닫기 전에 인계 파일을 받습니다. 검토를 포함해 맡길 일은 하위 에이전트(Agent 도구)가 아니라 일꾼 세션으로 엽니다. 찾기만 하는 Explore는 써도 됩니다. 대화가 압축된 뒤에도 같습니다. 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
+    if (isLead && g.orch) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 일꾼마다 할 일에 맞는 역할을 직접 정하고(배포 역할은 주지 않음), 첫 메시지에 목표·완료 기준·먼저 읽을 파일을 주고, 닫기 전에 인계 파일을 받습니다. 검토를 포함해 맡길 일은 하위 에이전트(Agent 도구)가 아니라 일꾼 세션으로 엽니다. 찾기만 하는 Explore는 써도 됩니다. 일꾼 자리가 다 찼고 모두 일하는 중일 때만 하위 에이전트를 써도 되며, 썼으면 무엇에 썼는지 사용자에게 알립니다. 대화가 압축된 뒤에도 같습니다. 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
     if (isLead) {
       L1.push('', '역할 나누기 (대장이 스스로 합니다):', `- 팀 명단: ${rosterPath(groupId) || '(없음)'}`,
         '  Session Watchtower가 그룹에 세션이 들어오거나 빠질 때, 상태·역할이 바뀔 때마다 새로 쓰는 파일입니다. 보고를 받을 때와 새 일을 나눌 때마다 다시 읽습니다.');
@@ -1602,7 +1602,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Exchange work through the shared memo.' : 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Ask the user to pass things on.');
     if (memo) r.push('Before you stop or clear the conversation, write a short handoff under "Handoff" in the shared memo.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
-    if (isLead && g.orch) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). Give each worker a role that fits its job (never a deploy role), give it the goal, the finish line and the files to read first, and get a handoff file before closing it. Give work, reviews included, to worker sessions and not to subagents (the Agent tool); Explore, for looking things up, is fine. This holds after your conversation is compacted too. First read \`${orchShimPath()} help\` once and follow it.`);
+    if (isLead && g.orch) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). Give each worker a role that fits its job (never a deploy role), give it the goal, the finish line and the files to read first, and get a handoff file before closing it. Give work, reviews included, to worker sessions and not to subagents (the Agent tool); Explore, for looking things up, is fine. Only while all worker places are taken by workers that still have work may you use a subagent; tell the user when you did and what for. This holds after your conversation is compacted too. First read \`${orchShimPath()} help\` once and follow it.`);
     if (isLead) {
       L1.push('', 'Handing out roles (the lead does this on its own):', `- Team roster: ${rosterPath(groupId) || '(none)'}`,
         '  Session Watchtower rewrites this file whenever a session joins or leaves the group, or a state or role changes. Re-read it whenever a report comes in and before handing out work.');
@@ -4724,11 +4724,11 @@ function startOrchestration() {
   }, ORCH_POLL_MS);
 }
 
-// 대장 훅(wt-orch hook-compact·hook-agent)은 VS Code의 그룹을 읽지 못한다: 스위치를 켠 그룹의 대장을 orch/leaders.json에 적어 둔다
+// 대장 훅(wt-orch hook-compact·hook-agent)은 VS Code의 그룹·설정을 읽지 못한다: 스위치를 켠 그룹의 대장과 일꾼 상한을 orch/leaders.json에 적어 둔다
 function syncLeaders() {
   const leaders = {};
   for (const g of loadGroups().groups) { const l = g.orch && leadOf(g); if (l) leaders[l] = g.name; }
-  try { orch.writeLeaders(HOME, leaders); } catch { /* 못 쓰면 다음 확인 때 다시 */ }
+  try { orch.writeLeaders(HOME, leaders, orchCfg().maxWorkers); } catch { /* 못 쓰면 다음 확인 때 다시 */ }
 }
 
 // 대장이 이끄는 그룹(사용자가 그룹을 만들고 대장을 정한 것만. 자동으로 만들지 않는다)

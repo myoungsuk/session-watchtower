@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.64.1
+
+- The lead may use a subagent while every worker place is taken by a worker that still has work, so it no longer has to wait or do the work itself. If one of those workers has finished its tasks and is idle, the lead is told to close it or give it the task instead. The lead tells you when it used a subagent.
+
 ## 0.64.0
 
 - The lead of a group no longer drifts from workers to subagents. `wt-orch help` and the lead's role note now say it outright, and two new hooks keep it so: after the lead's conversation is compacted, Claude Code gives it the rules, the full path of `wt-orch` and its open workers again (a summary often dropped them), and when the lead tries to give work to a subagent (the Agent tool), the call is stopped and it is told to open a worker. Agents that only look things up (*Explore*, *web-fetch*, *claude-code-guide*) still work, and sessions that are not the lead of a group with orchestration on are not affected. Run **Watchtower: Wake the lead automatically** again in a folder that already has the older hook: it adds the two missing ones.

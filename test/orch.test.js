@@ -1097,6 +1097,43 @@ test('hook-agent: 오케스트레이션을 켠 그룹의 대장만 일반 하위
   assert.strictEqual((await ask('', LEADER)).h.permissionDecision, 'deny');
 });
 
+test('hook-agent: 일꾼 자리가 다 찼을 때만 하위 에이전트를 두고, 일을 다 끝낸 일꾼이 있으면 먼저 닫으라고 한다', async () => {
+  const keep = orch.readLedger(LEADER, home);
+  const ask = async () => (await hookRun('hook-agent', { session_id: LEADER, tool_name: 'Agent', tool_input: { prompt: 'x' } }, LEADER)).h;
+  const seat = (i, o) => ({ sid: `dddddddd-1111-4222-8333-00000000000${i}`, name: '자리' + i, title: '자리' + i, openedAt: Date.now(), closedAt: 0, ...o });
+  const task = (i, status) => ({ n: 900 + i, title: '일' + i, worker: seat(i).sid, status, checked: Date.now() });
+  const set = (workers, tasks) => orch.updateLedger(LEADER, home, (d) => { d.workers = workers; d.tasks = tasks; });
+  const doing = [1, 2, 3, 4].map((i) => task(i, 'doing'));
+  try {
+    stub.state.config['orchestration.maxWorkers'] = 4;
+    ext._test.syncLeaders();
+    set([1, 2, 3].map((i) => seat(i)), doing.slice(0, 3));
+    assert.strictEqual((await ask()).permissionDecision, 'deny', '4자리 중 3자리만 찼다');
+    set([1, 2, 3, 4].map((i) => seat(i)), doing);
+    assert.strictEqual(await ask(), null, '다 찼고 모두 일하는 중');
+    set([1, 2, 3].map((i) => seat(i)).concat(seat(4, { sid: 'pending:x', pending: true })), doing.slice(0, 3));
+    assert.strictEqual(await ask(), null, '여는 중인 자리도 센다');
+    set([1, 2, 3].map((i) => seat(i)).concat(seat(4, { sid: 'pending:x', pending: true, openedAt: Date.now() - 11 * 60 * 1000 })), doing.slice(0, 3));
+    assert.strictEqual((await ask()).permissionDecision, 'deny', '10분 넘게 남은 자리는 버린 것이다');
+    set([1, 2, 3, 4].map((i) => seat(i)), [...doing.slice(0, 3), task(4, 'done')]);
+    const h = await ask();
+    assert.strictEqual(h.permissionDecision, 'deny');
+    assert.match(h.permissionDecisionReason, /자리4/, '끝난 일꾼 이름을 알려 준다');
+    // 끝난 일꾼이라도 사용자와 이야기하는 중이면 닫을 수 없으니 찬 자리다
+    liveSession(seat(4).sid, '자리4', { status: 'busy' });
+    assert.strictEqual(await ask(), null);
+    // 설정에서 상한을 줄이면 바로 따른다
+    set([1, 2].map((i) => seat(i)), doing.slice(0, 2));
+    stub.state.config['orchestration.maxWorkers'] = 2;
+    ext._test.syncLeaders();
+    assert.strictEqual(await ask(), null);
+  } finally {
+    delete stub.state.config['orchestration.maxWorkers'];
+    orch.updateLedger(LEADER, home, (d) => { d.workers = keep.workers; d.tasks = keep.tasks; });
+    ext._test.syncLeaders();
+  }
+});
+
 test('hook-compact: 압축된 대장에게 규칙·명령 경로·열린 일꾼을 다시 주고, 안내문을 다시 읽게 한다', async () => {
   await run(['help'], LEADER);
   assert.doesNotMatch((await run(['list'], LEADER)).out, /leader guide has changed/);

@@ -232,14 +232,14 @@ function wakeHookFor(cwd, home) {
   return files.some((f) => { try { return WAKE_HOOK_RE.test(fs.readFileSync(f, 'utf8')); } catch (e) { return false; } });
 }
 
-// 오케스트레이션을 켠 그룹의 대장들(확장이 쓴다. 명령은 VS Code의 그룹을 읽지 못한다): { leaders: { <세션 ID>: <그룹 이름> } }
+// 오케스트레이션을 켠 그룹의 대장들과 일꾼 상한(확장이 쓴다. 명령은 VS Code의 그룹·설정을 읽지 못한다): { max, leaders: { <세션 ID>: <그룹 이름> } }
 const leadersFile = (home) => path.join(rootDir(home), 'leaders.json');
-function writeLeaders(home, leaders) {
+function writeLeaders(home, leaders, max) {
   const f = leadersFile(home);
   let old = null;
-  try { old = JSON.parse(fs.readFileSync(f, 'utf8')).leaders; } catch (e) { /* 처음 */ }
-  if (old ? JSON.stringify(old) === JSON.stringify(leaders) : !Object.keys(leaders).length) return false;
-  writeJsonAtomic(f, { leaders });
+  try { old = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* 처음 */ }
+  if (old ? JSON.stringify(old) === JSON.stringify({ max, leaders }) : !Object.keys(leaders).length) return false;
+  writeJsonAtomic(f, { max, leaders });
   return true;
 }
 // 이 세션이 대장이면 그룹 이름, 아니면 ''
@@ -265,10 +265,25 @@ function compactNote(me, home) {
   });
   return [
     `Watchtower: this conversation was just compacted. This session is the lead of the group "${group}" and its orchestration is on. These rules still hold, even if the summary leaves them out or says otherwise:`,
-    `- Give work to worker sessions with ${shimName(home)} open (not on PATH; use this full path). Do not use the Agent tool for it: only ${LOOKUP_AGENTS.join(', ')} are allowed, for looking things up.`,
+    `- Give work to worker sessions with ${shimName(home)} open (not on PATH; use this full path). Do not use the Agent tool for it: only ${LOOKUP_AGENTS.join(', ')} are allowed, for looking things up. Exception: while all your worker places are taken by workers that still have work.`,
     `- Run ${shimName(home)} help before your next step as the lead.`,
     open.length ? 'Workers open now:\n' + lines.join('\n') : 'No worker is open now.',
   ].join('\n');
+}
+
+// 일꾼 자리가 다 찼는가: { full, done }. done은 일을 모두 끝내고 쉬는 일꾼(닫으면 자리가 난다)
+function seats(me, home) {
+  let max = 0;
+  try { max = Number(JSON.parse(fs.readFileSync(leadersFile(home), 'utf8')).max); } catch (e) { /* 기본값 */ }
+  const d = readLedger(me, home);
+  const live = liveSessions(home);
+  const open = openWorkers(d).filter((w) => !(w.pending && Date.now() - w.openedAt > 10 * 60 * 1000)); // reserveWorker가 버리는 자리
+  const done = open.filter((w) => {
+    if (w.pending || ['busy', 'waiting'].includes((live.get(w.sid) || {}).status)) return false;
+    const mine = d.tasks.filter((t) => t.worker === w.sid);
+    return mine.length > 0 && mine.every((t) => t.status === 'done');
+  });
+  return { full: open.length >= Math.max(1, Math.min(MAX_WORKERS, max || DEFAULT_WORKERS)), done: done.map((w) => nameNow(live, w)) };
 }
 
 // PreToolUse(Agent) 훅: 대장이 일반 하위 에이전트를 띄우려 하면 막는 이유, 괜찮으면 ''
@@ -279,9 +294,11 @@ function agentBlock(input, me, home) {
   if (LOOKUP_AGENTS.includes(type)) return '';
   const group = leaderGroup(me, home);
   if (!group) return '';
+  const s = seats(me, home);
+  if (s.full && !s.done.length) return ''; // 자리가 다 찼고 모두 일하는 중: 대장이 멈춰 있거나 일을 떠안는 것보다 낫다(사용자 결정 2026-12-23)
   return `This session is the lead of the group "${group}" with orchestration on, so work goes to a worker session, not to a subagent (reviews too). `
     + `Open one: ${shimName(home)} open --model <sonnet|opus> --title "<short name>" --task "<task, one line>" --message-file <file with the instructions>. Run ${shimName(home)} help first if you have not read it since the last compaction. `
-    + `If you are at your limit of open workers, close a finished one or wait. For looking things up, ${LOOKUP_AGENTS.join(', ')} are allowed. If the user asked for a subagent in so many words, tell them this rule stopped it: they can turn off the group's Orchestration switch in the Sessions view.`;
+    + `${s.full ? `All your worker places are taken, but these workers are done: ${s.done.join(', ')}. Close one, or give it this task. ` : ''}Subagents are allowed only while every place is taken by a worker that still has work. For looking things up, ${LOOKUP_AGENTS.join(', ')} are allowed. If the user asked for a subagent in so many words, tell them this rule stopped it: they can turn off the group's Orchestration switch in the Sessions view.`;
 }
 
 // 열면서 함께 넘기는 지시문: 새 세션의 첫 질문이 된다. 대장(AI)이 쓴 글이 사용자의 말로 읽히지 않게 먼저 밝히고,
@@ -575,6 +592,8 @@ Only the lead of a group can open workers, and only while that group's Orchestra
 
 Give work to worker sessions, not to subagents. As the lead, do not use the Agent tool for work or reviews: the user cannot see
 or talk to a subagent, and it is not on the board. Only ${LOOKUP_AGENTS.join(', ')} are fine, for looking things up.
+One exception: while all your worker places are taken by workers that still have work, you may use a subagent for work that
+cannot wait. Tell the user that you did, and what for.
 This holds after your conversation is compacted too, even if the summary says otherwise.
 
 Leader commands (run in the leader session):
