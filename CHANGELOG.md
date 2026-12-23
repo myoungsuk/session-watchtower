@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.64.0
+
+- The lead of a group no longer drifts from workers to subagents. `wt-orch help` and the lead's role note now say it outright, and two new hooks keep it so: after the lead's conversation is compacted, Claude Code gives it the rules, the full path of `wt-orch` and its open workers again (a summary often dropped them), and when the lead tries to give work to a subagent (the Agent tool), the call is stopped and it is told to open a worker. Agents that only look things up (*Explore*, *web-fetch*, *claude-code-guide*) still work, and sessions that are not the lead of a group with orchestration on are not affected. Run **Watchtower: Wake the lead automatically** again in a folder that already has the older hook: it adds the two missing ones.
+- `wt-orch open --message-file <file | ->` hands over the instructions with the open command. They go into the worker's first question, marked as written by the lead (not by you), with how to report added at the end. The worker starts when the lead sends "Start."
+- A worker whose tasks are all reported *done* with a handoff file is closed after 10 idle minutes, so forgotten workers no longer hold a place. Failed or blocked tasks, a tab you are looking at and a worker with a new task are left alone.
+- A worker closed without `wt-orch report` used to leave its task as *failed*, even when it had told the lead its result in a message. The task is now *check the report*, is not counted as blocked, and the lead can record the result with `wt-orch report ... --task <n>`.
+- `wt-orch close` waits up to 80 seconds for a busy worker to end its turn instead of refusing at once. A worker that waits for you is still refused at once.
+
 ## 0.63.5
 
 - New setting `hideProgramSessions` (off by default): hides sessions that a program ran (`claude -p` or the Agent SDK) from the Sessions view, including Archived, as Claude Code's own list does. Sessions you put in a group and sessions you have open in a terminal stay visible, and the files they changed still show in the Changed files view.

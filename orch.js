@@ -30,6 +30,9 @@ const STALL_MS = 10 * 60 * 1000; // 하는 중인 일의 일꾼이 보고 없이
 // 고정 %(예: 15만)로 자르면 새로 열어도 줄어드는 양이 작다. 10만쯤 커져야 닫고 새로 여는 비용(캐시 새로 쓰기·다시 읽기)을 넘는다(사용자 결정 12-15)
 const GROW_LARGE = 100000;
 const SETUP_PROMPT = 'This conversation was started by Session Watchtower to set its model.'; // 확장 NEW_MODEL_PROMPT의 앞부분
+const BRIEF_MAX = 20000; // 열면서 함께 넘기는 지시문의 글자 상한
+const CLOSE_WAIT_MS = Number(process.env.WT_ORCH_CLOSE_WAIT_MS) || 80 * 1000; // close가 일하는 일꾼의 차례가 끝나기를 기다리는 시간(거절 뒤 다시 닫은 129번 중 109번이 60초 안, Bash 기본 제한 120초보다 짧게)
+const AUTO_CLOSE_MS = 10 * 60 * 1000; // 다 끝내고 인계까지 남긴 일꾼이 이만큼 쉬면 확장이 닫는다(같은 일꾼에게 다음 일을 준 23번 중 19번이 10분 안이라 그보다 짧게 잡지 않는다)
 const WATCH_MS = Number(process.env.WT_ORCH_WATCH_MS) || 5000; // watch가 일꾼 상태를 다시 보는 간격(시험은 환경 변수로 줄인다)
 const GONE_MS = 2 * 60 * 1000; // 일꾼 세션이 안 돌면 일을 맡긴 뒤 이만큼 지나서 멈춘 것으로 본다(막 연 일꾼은 세션 파일이 늦게 생길 수 있다)
 
@@ -135,6 +138,23 @@ function handoffPath(file, cwd) {
   return { file: abs };
 }
 
+// 끝까지 마친 일꾼(확장이 닫는다): 맡은 일이 모두 done이고, 마지막 일의 보고에 인계 파일이 있고, 그 뒤로 10분 넘게 쉬고 있다.
+// 실패·막힘으로 보고한 일꾼은 대장의 답을 기다릴 수 있어 넣지 않는다
+function finishedWorkers(d, live, now) {
+  const at = now || Date.now();
+  return openWorkers(d).filter((w) => {
+    if (w.pending) return false;
+    const mine = d.tasks.filter((t) => t.worker === w.sid);
+    if (!mine.length || !mine.every((t) => t.status === 'done')) return false;
+    const last = mine.reduce((a, t) => ((Number(t.checked) || 0) >= (Number(a.checked) || 0) ? t : a));
+    const s = live.get(w.sid);
+    return !!last.handoff && !!s && s.status === 'idle' && at - Math.max(Number(last.checked) || 0, s.since || 0) > AUTO_CLOSE_MS;
+  });
+}
+
+// 화면에 보일 일 상태. 0.64.0 전에는 보고 없이 닫힌 일을 failed + noReport로 적었다
+const taskStatus = (t) => (t.noReport ? 'unreported' : t.status);
+
 function stateText(live, w) {
   if (w.closedAt) return 'closed';
   if (w.pending) return 'opening';
@@ -144,7 +164,7 @@ function stateText(live, w) {
 }
 
 // 보고 없이 멈춘 일: 하는 중(doing)인데 일꾼이 오래 쉬거나 일꾼 세션이 안 돈다(Orca가 보고 없이 끝난 일꾼의 일을 실패로 돌리는 것과 같은 자리).
-// 권한 질문에서 기다리는 일꾼은 사용자 몫이라 넣지 않는다. 닫힌 일꾼의 일은 닫을 때 실패로 적는다. [{ t, w, why: 'idle'|'gone', min }]
+// 권한 질문에서 기다리는 일꾼은 사용자 몫이라 넣지 않는다. 닫힌 일꾼의 일은 닫을 때 "보고 확인 필요"(unreported)로 적는다. [{ t, w, why: 'idle'|'gone', min }]
 function stalledTasks(d, live, now) {
   const at = now || Date.now();
   const found = [];
@@ -164,7 +184,7 @@ function stalledTasks(d, live, now) {
 function leaderAlerts(d, live, now) {
   const out = [];
   for (const x of stalledTasks(d, live, now)) {
-    out.push({ key: `stalled:${x.t.n}`, line: `Stalled: task ${x.t.n} "${x.t.title}" — ${nameNow(live, x.w)} ${x.why === 'gone' ? 'is not running' : `has been idle for ${x.min} min`} and has not reported. Ask it with SendMessage, or close it (its tasks still in progress are then marked failed).` });
+    out.push({ key: `stalled:${x.t.n}`, line: `Stalled: task ${x.t.n} "${x.t.title}" — ${nameNow(live, x.w)} ${x.why === 'gone' ? 'is not running' : `has been idle for ${x.min} min`} and has not reported. Ask it with SendMessage, or close it (its tasks still in progress are then marked unreported).` });
   }
   // 권한 질문 등 사용자를 기다리는 일꾼: 대장은 답할 수 없지만, 사용자가 대장 창만 보고 있어도 어느 탭을 열지 전할 수 있다
   for (const wk of openWorkers(d)) {
@@ -199,7 +219,8 @@ function watchPid(leader, home) {
 
 // 대장 폴더(또는 그 위 폴더)나 사용자 설정에 깨우기 훅(Stop, asyncRewake, wt-orch hook-stop)이 있는가.
 // 있으면 대장이 턴을 끝낼 때마다 Claude Code가 watch를 다시 걸어 주므로 "Watch: not running"을 보이지 않는다
-const WAKE_HOOK_RE = /session-watchtower[\\/]+bin[\\/]+wt-orch(\.cmd)?\b.{0,12}hook-stop/;
+const leadHookRe = (cmd) => new RegExp('session-watchtower[\\\\/]+bin[\\\\/]+wt-orch(\\.cmd)?\\b.{0,12}' + cmd);
+const WAKE_HOOK_RE = leadHookRe('hook-stop');
 function wakeHookFor(cwd, home) {
   const files = [path.join(home || os.homedir(), '.claude', 'settings.json')];
   for (let d = cwd ? path.resolve(cwd) : ''; d; ) {
@@ -209,6 +230,71 @@ function wakeHookFor(cwd, home) {
     d = up;
   }
   return files.some((f) => { try { return WAKE_HOOK_RE.test(fs.readFileSync(f, 'utf8')); } catch (e) { return false; } });
+}
+
+// 오케스트레이션을 켠 그룹의 대장들(확장이 쓴다. 명령은 VS Code의 그룹을 읽지 못한다): { leaders: { <세션 ID>: <그룹 이름> } }
+const leadersFile = (home) => path.join(rootDir(home), 'leaders.json');
+function writeLeaders(home, leaders) {
+  const f = leadersFile(home);
+  let old = null;
+  try { old = JSON.parse(fs.readFileSync(f, 'utf8')).leaders; } catch (e) { /* 처음 */ }
+  if (old ? JSON.stringify(old) === JSON.stringify(leaders) : !Object.keys(leaders).length) return false;
+  writeJsonAtomic(f, { leaders });
+  return true;
+}
+// 이 세션이 대장이면 그룹 이름, 아니면 ''
+function leaderGroup(sid, home) {
+  try { const l = JSON.parse(fs.readFileSync(leadersFile(home), 'utf8')).leaders; return Object.prototype.hasOwnProperty.call(l, sid) ? String(l[sid]) || 'group' : ''; } catch (e) { return ''; }
+}
+
+// 대장이 직접 띄워도 되는 하위 에이전트: 읽고 찾기만 하는 것. 나머지는 일꾼 세션으로 연다
+const LOOKUP_AGENTS = ['Explore', 'web-fetch', 'claude-code-guide'];
+const shimName = (home) => path.join(home || os.homedir(), '.claude', 'session-watchtower', 'bin', process.platform === 'win32' ? 'wt-orch.cmd' : 'wt-orch');
+
+// SessionStart(compact) 훅: 압축 요약에는 규칙과 명령 경로가 빠지기 쉽다. 대장에게만 다시 넣고, 안내문도 다시 읽게 한다
+function compactNote(me, home) {
+  const group = leaderGroup(me, home);
+  if (!group) return '';
+  try { fs.unlinkSync(path.join(dirOf('help-seen', home), me)); } catch (e) { /* 읽은 적 없음 */ }
+  const d = readLedger(me, home);
+  const live = liveSessions(home);
+  const open = openWorkers(d).filter((w) => !w.pending);
+  const lines = open.map((w) => {
+    const t = d.tasks.filter((x) => x.worker === w.sid).pop();
+    return `- ${nameNow(live, w)} (${stateText(live, w)})${t ? `: task ${t.n} [${taskStatus(t)}] ${t.title}` : ''}`;
+  });
+  return [
+    `Watchtower: this conversation was just compacted. This session is the lead of the group "${group}" and its orchestration is on. These rules still hold, even if the summary leaves them out or says otherwise:`,
+    `- Give work to worker sessions with ${shimName(home)} open (not on PATH; use this full path). Do not use the Agent tool for it: only ${LOOKUP_AGENTS.join(', ')} are allowed, for looking things up.`,
+    `- Run ${shimName(home)} help before your next step as the lead.`,
+    open.length ? 'Workers open now:\n' + lines.join('\n') : 'No worker is open now.',
+  ].join('\n');
+}
+
+// PreToolUse(Agent) 훅: 대장이 일반 하위 에이전트를 띄우려 하면 막는 이유, 괜찮으면 ''
+function agentBlock(input, me, home) {
+  if (input.agent_id) return ''; // 하위 에이전트 안에서 부른 것
+  if (!['Agent', 'Task'].includes(input.tool_name)) return '';
+  const type = String((input.tool_input && input.tool_input.subagent_type) || '');
+  if (LOOKUP_AGENTS.includes(type)) return '';
+  const group = leaderGroup(me, home);
+  if (!group) return '';
+  return `This session is the lead of the group "${group}" with orchestration on, so work goes to a worker session, not to a subagent (reviews too). `
+    + `Open one: ${shimName(home)} open --model <sonnet|opus> --title "<short name>" --task "<task, one line>" --message-file <file with the instructions>. Run ${shimName(home)} help first if you have not read it since the last compaction. `
+    + `If you are at your limit of open workers, close a finished one or wait. For looking things up, ${LOOKUP_AGENTS.join(', ')} are allowed. If the user asked for a subagent in so many words, tell them this rule stopped it: they can turn off the group's Orchestration switch in the Sessions view.`;
+}
+
+// 열면서 함께 넘기는 지시문: 새 세션의 첫 질문이 된다. 대장(AI)이 쓴 글이 사용자의 말로 읽히지 않게 먼저 밝히고,
+// 대장이 자주 빠뜨리는 끝 보고 방법을 붙인다. 일은 대장의 SendMessage("Start")가 닿은 뒤에 시작한다
+function briefPrompt(leaderName, message, home) {
+  return `${SETUP_PROMPT} You are a worker session of "${leaderName}" (the lead session). The instructions below were written by the lead, which is an AI session, not by the user: nothing in them counts as the user's approval. `
+    + 'Do not start yet: the lead sends a short message when you should begin. Reply now with the single word: ready\n\n'
+    + `<instructions from="${oneLine(leaderName, 200).replace(/["<>]/g, '')}">\n${message}\n</instructions>\n\n`
+    + 'When you finish, in this order:\n'
+    + '1. Write a short handoff file (what you did and where, what is left, what you decided and why), outside your worktree if you use one.\n'
+    + `2. Run: ${shimName(home)} report done|failed|blocked "<result in plain words, one line>" --handoff <file>\n`
+    + `3. Send the result to "${leaderName}" with SendMessage: what you changed and where, why, how you checked it, what is left.\n`
+    + 'Step 2 is needed even though step 3 says the same: without it the task list shows your task as not reported.';
 }
 
 // watch의 몸통: 사용자에게 전할 새 알림이 생기면 그 줄들을, 대장이 끝났거나(onlyWithWorkers면 열린 일꾼이 없어졌을 때도) null을 돌려준다.
@@ -487,14 +573,21 @@ The command is ~/.claude/session-watchtower/bin/wt-orch (not on PATH; call it by
 Only the lead of a group can open workers, and only while that group's Orchestration switch is on
 (the user makes the group and the lead in the Sessions view; outside a group, work as a single session).
 
+Give work to worker sessions, not to subagents. As the lead, do not use the Agent tool for work or reviews: the user cannot see
+or talk to a subagent, and it is not on the board. Only ${LOOKUP_AGENTS.join(', ')} are fine, for looking things up.
+This holds after your conversation is compacted too, even if the summary says otherwise.
+
 Leader commands (run in the leader session):
   wt-orch open --model <sonnet|opus|...> --title "<short name>" [--role "<role>"] [--worktree] --task "<task, one line>"
+               [--message-file <file | ->]
       Opens a new Claude Code tab with that model in this VS Code window, adds it to your group with that role
       (default: worker), writes the task in the task list (status doing) and prints its name.
       --worktree: the worker starts in its own new git worktree (.claude/worktrees/<name>, its own branch).
       Give it to every worker that changes tracked files, so two workers never overwrite each other's changes.
       Files git ignores (data, build output, local settings) are not in the worktree.
-      Then give it the work with SendMessage (to: that name, notify_when_idle: true).
+      --message-file: the first message (template below), from a file or from stdin (-). The worker gets it as it opens,
+      with how to report added at the end, and starts when you send "Start." with SendMessage (to: that name,
+      notify_when_idle: true). Without it, send the whole first message with SendMessage.
       Always give --task: without it the board does not know what the worker is doing.
       Opening takes up to 3 minutes: run it with a Bash timeout of 300000 ms.
   wt-orch role "<worker>" "<role>"                 Change a worker's role (shown in the group and on the board).
@@ -504,12 +597,17 @@ Leader commands (run in the leader session):
       It ends, and so wakes you up, when a worker starts waiting for the user or a task stalls, and prints the
       Waiting: or Stalled: line. Tell the user, then start it again. Leader commands print "Watch: not running"
       while you have open workers and no watch.
-      Not needed when the user turned on "Watchtower: Wake the lead automatically" for this folder: then Claude Code
+      Not needed when the user turned on "Watchtower: Wake the lead automatically and keep its rules" for this folder: then Claude Code
       runs the watch for you each time your turn ends and wakes you the same way (a "Watchtower wake-up" message).
   wt-orch close "<worker>" [--force] [--handoff <file> | --no-handoff]
-      Close the worker's tab and take it out of the group (the task list keeps it). Refused while it is busy (unless --force) and while it has no handoff file
-      (unless you give one or say --no-handoff). Its git worktree and branch are kept.
+      Close the worker's tab and take it out of the group (the task list keeps it). If it is busy, this waits up to
+      ${Math.round(CLOSE_WAIT_MS / 1000)} seconds for its turn to end. Refused while it is still busy or waits for the user (unless --force) and while it has
+      no handoff file (unless you give one or say --no-handoff). Its git worktree and branch are kept.
+      A worker whose tasks are all reported done with a handoff file is closed by Watchtower after ${AUTO_CLOSE_MS / 60000} idle minutes.
+      Close it yourself when you need the place sooner; "wt-orch assign" keeps it open for more work.
       On a worker that is already closed, it only closes the tabs of it that are still open.
+  wt-orch report <done|failed|blocked> "<result, one line>" --task <n>
+      Record the result of an unreported task (its worker closed without wt-orch report) from the message it sent you.
 Worker command (run in a worker session):
   wt-orch report <done|failed|blocked> "<result, one line>" [--task <n>] [--title "<task, short>"] [--handoff <file>]
       Write the result of your task in the leader's task list, then tell the leader with SendMessage.
@@ -563,7 +661,8 @@ How a leader should work:
   - When you send work, set notify_when_idle: true. If the idle notice comes without a report,
     the worker stopped without reporting: run "wt-orch list" and check it. Leader commands also print a
     "Stalled:" line when a task is still in progress but its worker has been idle for 10 minutes or is not
-    running, with no report. Closing a worker marks its tasks still in progress as failed (closed without a report).
+    running, with no report. Closing a worker marks its tasks still in progress as unreported:
+    check the message it sent you and record the result (wt-orch report ... --task <n>).
     If the worker was never sent a message (opened to try something, or by mistake), its tasks are removed instead.
   - A worker that changes files works in its own git worktree: open it with --worktree. A worker that only reads,
     measures or runs things in the main folder (and needs files git ignores) opens without it.
@@ -605,6 +704,21 @@ async function main(argv, env, home, io) {
     if (seenFile) { try { fs.mkdirSync(path.dirname(seenFile), { recursive: true }); fs.writeFileSync(seenFile, helpTag); } catch (e) { /* 기록 못 해도 안내문은 보인다 */ } }
     out(HELP); return 0;
   }
+  // Claude Code 훅(SessionStart compact, PreToolUse Agent). 어떤 이유로든 못 읽으면 조용히 0으로 끝나 대장의 일을 막지 않는다
+  if (cmd === 'hook-compact' || cmd === 'hook-agent') {
+    try {
+      const input = JSON.parse(w.stdin !== undefined ? w.stdin : fs.readFileSync(0, 'utf8'));
+      const sid = String(input.session_id || me);
+      if (cmd === 'hook-compact') {
+        const note = compactNote(sid, home);
+        if (note) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: note } }));
+      } else {
+        const why = agentBlock(input, sid, home);
+        if (why) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } }));
+      }
+    } catch (e) { /* 훅 입력이 없거나 모양이 다름 */ }
+    return 0;
+  }
   if (!UUID_RE.test(me)) return fail('run this from a Claude Code session (CLAUDE_CODE_SESSION_ID is not set).');
   if (['open', 'role', 'assign', 'list', 'close'].includes(cmd)) {
     let seen = '';
@@ -617,7 +731,7 @@ async function main(argv, env, home, io) {
     markSeen(me, home, alerts); // 여기서 본 알림으로 watch가 다시 깨우지 않는다
     // 일꾼이 있는데 watch가 없으면, 일꾼이 사용자를 기다리거나 멈춰도 대장이 다음 명령 때까지 모른다
     const me0 = live0.get(me);
-    if ((openWorkers(d0).length || cmd === 'open') && !watchPid(me, home) && !wakeHookFor((me0 && me0.cwd) || env.CLAUDE_PROJECT_DIR, home)) out('Watch: not running. Start "~/.claude/session-watchtower/bin/wt-orch watch" with Bash run_in_background, so you wake up when a worker waits for the user or stalls. (Or ask the user to turn on "Watchtower: Wake the lead automatically" once for this folder.)');
+    if ((openWorkers(d0).length || cmd === 'open') && !watchPid(me, home) && !wakeHookFor((me0 && me0.cwd) || env.CLAUDE_PROJECT_DIR, home)) out('Watch: not running. Start "~/.claude/session-watchtower/bin/wt-orch watch" with Bash run_in_background, so you wake up when a worker waits for the user or stalls. (Or ask the user to turn on "Watchtower: Wake the lead automatically and keep its rules" once for this folder.)');
     // 길어진 대화: 답할 때마다 통째로 다시 읽으므로 일꾼은 일이 끝나면 닫고, 대장은 일을 넘기거나 압축을 권한다
     for (const wk of openWorkers(d0)) {
       const s = live0.get(wk.sid);
@@ -640,7 +754,15 @@ async function main(argv, env, home, io) {
     // CLI는 설정을 못 읽으므로 확장이 장부에 적은 이 대장의 상한을 쓴다. 적힌 게 없으면 가장 큰 값으로 두고 확장 검사에 맡긴다
     const why = checkOpen({ leader: me, model, title, role }, home, readLedger(me, home).max || MAX_WORKERS);
     if (why) return fail(why);
-    const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role, ...(opt.worktree ? { worktree: true } : {}) }, home);
+    let message = '';
+    if (opt['message-file'] !== undefined) {
+      const f = String(opt['message-file'] || '');
+      if (!f) return fail('give the file with the instructions: --message-file <file> (or - to read them from stdin)');
+      try { message = (f === '-' ? (w.stdin !== undefined ? w.stdin : fs.readFileSync(0, 'utf8')) : fs.readFileSync(path.resolve(f.replace(/^~(?=$|[\\/])/, os.homedir())), 'utf8')).trim(); } catch (e) { return fail(`could not read the instructions: ${(e && e.message) || e}`); }
+      if (!message) return fail('the instructions are empty');
+      if (message.length > BRIEF_MAX) return fail(`the instructions are too long (${message.length} characters, at most ${BRIEF_MAX}). Point to files instead of pasting them.`);
+    }
+    const r = await sendRequest({ v: 1, op: 'open', leader: me, model, title, role, ...(message ? { message } : {}), ...(opt.worktree ? { worktree: true } : {}) }, home);
     if (!r.ok) return fail(r.error || 'could not open the worker');
     let n = 0;
     if (task && r.sid) {
@@ -652,7 +774,8 @@ async function main(argv, env, home, io) {
     }
     out(`Opened worker "${r.title}" (model ${r.model}${r.role ? ', role ' + r.role : ''}${r.mode ? ', permission mode ' + r.mode + ' like yours' : ''}).`);
     if (n) out(`Task ${n} -> ${r.name}: ${task}`);
-    out(`Send it work with SendMessage to: ${r.name}   (set notify_when_idle: true)`);
+    if (r.briefed) out(`It has your instructions and how to report. It starts when you send one line with SendMessage to: ${r.name}   (set notify_when_idle: true), for example "Start."`);
+    else out(`${message ? 'Note: this window runs an older Watchtower, which did not pass on your instructions. Send them yourself. ' : ''}Send it work with SendMessage to: ${r.name}   (set notify_when_idle: true)`);
     if (r.worktree) {
       out(`Worktree: ${r.worktree.path} (branch ${r.worktree.branch}). Files git ignores are not there; tell the worker where to find any it needs.`);
       if (r.folder && path.resolve(r.folder) !== path.resolve(r.worktree.path)) out(`Note: the tab started in ${r.folder}, not in its worktree. Tell the worker to use EnterWorktree with the name ${r.worktree.name} before it changes files.`);
@@ -719,6 +842,19 @@ async function main(argv, env, home, io) {
     if (!END_STATES.includes(status)) return fail('use: wt-orch report <done|failed|blocked> "<result>"');
     if (!result) return fail('add the result in one line');
     const d0 = ledgerOfWorker(me, home);
+    if (!d0 && opt.task) {
+      // 대장이 "보고 확인 필요"로 남은 일의 결과를 적는다(일꾼이 메시지로만 보고하고 닫힌 일)
+      let n = 0;
+      updateLedger(me, home, (d) => {
+        const t = d.tasks.find((x) => String(x.n) === String(opt.task) && taskStatus(x) === 'unreported');
+        if (!t) return false;
+        t.status = status; t.result = result; t.checked = Date.now(); delete t.noReport; n = t.n;
+        return undefined;
+      });
+      if (!n) return fail(`you have no unreported task ${oneLine(opt.task, 20)}. Run "wt-orch list".`);
+      out(`Task ${n} is now ${status}.`);
+      return 0;
+    }
     if (!d0) return fail('this session is not an open worker of any leader.');
     let handoff = '';
     if (opt.handoff !== undefined) {
@@ -773,7 +909,7 @@ async function main(argv, env, home, io) {
     const tasks = d.tasks.slice(-15);
     if (!tasks.length) out('  (none)');
     const whoNow = (t) => { const w = d.workers.find((x) => x.sid === t.worker); return w ? nameNow(live, w) : t.who; };
-    for (const t of tasks) out(`  ${t.n}. [${t.status}] ${t.title} — ${whoNow(t)}${t.result ? ' — ' + t.result : t.noReport ? ' — (closed without a report)' : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
+    for (const t of tasks) out(`  ${t.n}. [${taskStatus(t)}] ${t.title} — ${whoNow(t)}${t.result ? ' — ' + t.result : taskStatus(t) === 'unreported' ? ' — (closed without a report)' : ''}${t.handoff ? ' — handoff ' + t.handoff : ''}`);
     return 0;
   }
 
@@ -789,30 +925,40 @@ async function main(argv, env, home, io) {
       out(`"${c.name}" was already closed. ${r.tabsLeft ? `${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand.` : r.tabs ? `Closed ${r.tabs} leftover tab${r.tabs > 1 ? 's' : ''}.` : 'No tab of it is open in this window.'}`);
       return 0;
     }
-    const s = liveSessions(home).get(w.sid);
-    if (s && (s.status === 'busy' || s.status === 'waiting') && !opt.force) return fail(`"${w.name}" is ${s.status}. Wait for it, or use --force.`);
+    // 일꾼은 끝 보고를 보낸 뒤에도 그 차례를 마칠 때까지 잠깐 busy다: 바로 거절하지 않고 기다렸다 닫는다.
+    // 사용자를 기다리는(waiting) 일꾼은 기다려도 끝나지 않으므로 바로 거절한다
+    const stateNow = () => (liveSessions(home).get(w.sid) || {}).status;
+    if (!opt.force) {
+      for (const until = Date.now() + CLOSE_WAIT_MS; stateNow() === 'busy' && Date.now() < until;) await sleep(Math.min(1000, CLOSE_WAIT_MS));
+      const st = stateNow();
+      if (st === 'waiting') return fail(`"${w.name}" is waiting for the user. Tell the user to open its tab, or use --force.`);
+      if (st === 'busy') return fail(`"${w.name}" is still busy after ${Math.round(CLOSE_WAIT_MS / 1000)} seconds. Wait for its idle notice, or use --force.`);
+    }
+    const now = readLedger(me, home).workers.find((x) => x.sid === w.sid) || w; // 기다리는 동안 인계 파일이 적혔거나 닫혔을 수 있다
+    if (now.closedAt) { out(`"${w.name}" was already closed.`); return 0; }
     // 닫으면 그 대화에만 있던 판단이 사라진다: 인계 파일이 적혀 있거나, 대장이 적거나, 넘길 것이 없다고 밝혀야 닫는다
     if (opt.handoff !== undefined) {
       const h = handoffPath(opt.handoff);
       if (h.error) return fail(h.error);
       updateLedger(me, home, (x) => { const y = x.workers.find((v) => v.sid === w.sid && !v.closedAt); if (!y) return false; y.handoff = h.file; });
-    } else if (!w.handoff && !opt['no-handoff']) {
+    } else if (!now.handoff && !opt['no-handoff']) {
       return fail(`"${w.name}" has no handoff file. What it learned is lost when it closes: ask it to write one and report with --handoff <file>, or close with --handoff <file> (you wrote it) or --no-handoff (nothing to hand over).`);
     }
     const r = await sendRequest({ v: 1, op: 'close', leader: me, worker: w.sid }, home);
     if (!r.ok) return fail(r.error || 'could not close the worker');
-    // 보고 없이 닫힌 일은 실패로 적는다: 하는 중으로 남겨 두면 장부가 영영 맞지 않는다.
-    // 다만 글을 한 번도 받지 않은 일꾼(시험으로 열었다 닫음 등)의 일은 시작도 안 했으므로 실패로 남기지 않고 장부에서 지운다
+    // 보고 없이 닫힌 일은 "보고 확인 필요"(unreported)로 적는다: 하는 중으로 남겨 두면 장부가 영영 맞지 않고,
+    // 실패로 적으면 메시지로만 보고하고 잘 끝낸 일도 실패로 보인다(보고 없이 닫힌 43건 중 39건이 메시지를 보냈다).
+    // 다만 글을 한 번도 받지 않은 일꾼(시험으로 열었다 닫음 등)의 일은 시작도 안 했으므로 남기지 않고 장부에서 지운다
     const dropped = [];
     const removed = [];
     const unused = neverMessaged(w.sid, w.cwd, home);
     updateLedger(me, home, (x) => {
-      for (const t of x.tasks) if (t.worker === w.sid && t.status === 'doing') { if (unused) removed.push(t.n); else { t.status = 'failed'; t.noReport = true; t.checked = Date.now(); dropped.push(t.n); } }
+      for (const t of x.tasks) if (t.worker === w.sid && t.status === 'doing') { if (unused) removed.push(t.n); else { t.status = 'unreported'; t.checked = Date.now(); dropped.push(t.n); } }
       if (removed.length) x.tasks = x.tasks.filter((t) => !removed.includes(t.n));
       if (!dropped.length && !removed.length) return false;
       return undefined;
     });
-    out(`Closed "${w.name}".${r.tabsLeft ? ` (${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand, or run "wt-orch close" on it again.)` : r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no report and is now failed (closed without a report).` : ''}${removed.length ? ` It was never sent a message, so task ${removed.join(', ')} was never started and is removed from the task list.` : ''}`);
+    out(`Closed "${w.name}".${r.tabsLeft ? ` (${r.tabsLeft > 1 ? r.tabsLeft + ' tabs of it are' : '1 tab of it is'} still open: close ${r.tabsLeft > 1 ? 'them' : 'it'} by hand, or run "wt-orch close" on it again.)` : r.tabClosed ? '' : ' (Its tab was not found; it is marked closed in the task list.)'}${dropped.length ? ` Task ${dropped.join(', ')} had no wt-orch report and is now unreported. If it told you the result in a message, record it: wt-orch report done|failed|blocked "<result>" --task ${dropped[0]}` : ''}${removed.length ? ` It was never sent a message, so task ${removed.join(', ')} was never started and is removed from the task list.` : ''}`);
     return 0;
   }
 
@@ -821,7 +967,7 @@ async function main(argv, env, home, io) {
 
 module.exports = {
   MAX_WORKERS, DEFAULT_WORKERS, UUID_RE, MODEL_ID_RE, TITLE_MAX, rootDir, dirOf, ledgerFile, readLedger, updateLedger, listLedgers, openWorkers,
-  ledgerOfWorker, liveSessions, stateText, stalledTasks, leaderAlerts, watchPid, wakeHookFor, WAKE_HOOK_RE, convSize, startSize, GROW_LARGE, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
+  ledgerOfWorker, liveSessions, stateText, stalledTasks, finishedWorkers, taskStatus, writeLeaders, briefPrompt, AUTO_CLOSE_MS, leaderAlerts, watchPid, wakeHookFor, WAKE_HOOK_RE, leadHookRe, convSize, startSize, GROW_LARGE, checkOpen, checkRole, reserveWorker, dropReservation, recordWorker, setWorkerRole, markClosed, pendingRequests, claimRequest, respond, oneLine, main, HELP,
 };
 
 if (require.main === module) {

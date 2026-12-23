@@ -1,6 +1,7 @@
 'use strict';
 // 대장 오케스트레이션 시험: wt-orch 명령(orch.js)의 장부와, 확장이 열기·닫기 요청을 받아 일꾼을 여는 흐름.
 // 실제 Claude는 부르지 않는다(가짜 claude). 살아 있는 세션은 ~/.claude/sessions/<pid>.json에 이 시험 프로세스 pid로 지어 넣는다.
+process.env.WT_ORCH_CLOSE_WAIT_MS = '600';
 process.env.WT_ORCH_WATCH_MS = '50'; // watch 시험이 빨리 돌게(extension.js가 orch.js를 먼저 불러오므로 맨 위에 둔다)
 const test = require('node:test');
 const assert = require('node:assert');
@@ -72,7 +73,7 @@ fs.writeFileSync(path.join(stub.context.globalStorageUri.fsPath, 'session-groups
 // 가짜 claude: --session-id의 기록 파일을 SDK 표시로 쓴다(Claude Code의 -p와 같은 모양)
 const bin = path.join(home, 'fake-claude');
 fs.writeFileSync(bin, `#!/bin/sh
-cat > /dev/null
+cat > '${home}/last-prompt.txt'
 sid=''; prev=''
 for a in "$@"; do [ "$prev" = "--session-id" ] && sid="$a"; prev="$a"; done
 d='${projDir}'
@@ -241,7 +242,12 @@ test('close: 일하는 중이면 거절하고(--force 제외), 닫으면 탭을 
   setStatus(worker1, 'busy');
   let r = await run(['close', '조사 일꾼'], LEADER);
   assert.strictEqual(r.code, 1);
-  assert.match(r.err, /is busy/);
+  assert.match(r.err, /still busy after/);
+  setStatus(worker1, 'waiting');
+  const t0 = Date.now();
+  r = await run(['close', '조사 일꾼'], LEADER);
+  assert.match(r.err, /is waiting for the user/);
+  assert.ok(Date.now() - t0 < 500, '사용자를 기다리는 일꾼은 기다리지 않고 바로 거절한다');
   setStatus(worker1, 'idle');
   // 세션 목록에서 한 번 더 열면 같은 이름 탭이 둘이 된다: 둘 다 닫아야 한다
   const panel = { label: '조사 일꾼', viewType: 'mainThreadWebview-claudeVSCodePanel' };
@@ -633,7 +639,7 @@ test('보고 없이 멈춘 일: 오래 쉬거나 꺼진 일꾼의 하는 중인 
   assert.deepStrictEqual(got, [[1, 'idle', 15], [3, 'gone', 0]]);
 });
 
-test('멈춘 일은 대장 명령 맨 위와 보드에 알리고, 일꾼을 닫으면 보고 없던 일은 실패(보고 없이 닫힘)로 적는다', async () => {
+test('멈춘 일은 대장 명령 맨 위와 보드에 알리고, 일꾼을 닫으면 보고 없던 일은 실패가 아니라 보고 확인 필요로 적고, 대장이 결과를 적을 수 있다', async () => {
   const w = orch.readLedger(LEADER, home).workers.find((x) => x.title === '검토 일꾼' && !x.closedAt);
   assert.ok(w, '검토 일꾼이 열려 있다');
   // 일을 맡긴 지 20분, 일꾼은 15분째 쉼
@@ -650,12 +656,23 @@ test('멈춘 일은 대장 명령 맨 위와 보드에 알리고, 일꾼을 닫�
   assert.doesNotMatch((await run(['report', 'finished', 'x'], w.sid)).out, /Stalled/, '일꾼 명령에는 띄우지 않는다');
   r = await run(['close', '새 검토', '--no-handoff'], LEADER);
   assert.strictEqual(r.code, 0, r.err);
-  assert.match(r.out, /had no report and is now failed/);
+  assert.match(r.out, /had no wt-orch report and is now unreported/);
   const left = orch.readLedger(LEADER, home).tasks.filter((t) => t.worker === w.sid);
-  assert.ok(left.length >= 2 && left.every((t) => t.status === 'failed' && t.noReport), '하는 중이던 일이 모두 실패로');
+  assert.ok(left.length >= 2 && left.every((t) => t.status === 'unreported'), '하는 중이던 일이 모두 보고 확인 필요로');
   assert.doesNotMatch((await run(['list'], LEADER)).out, /Stalled/, '닫으면 더 알리지 않는다');
   const p2 = await ext._test.boardPayload('gtest');
-  assert.ok(p2.ledger.tasks.some((t) => t.title === '설정 검토' && t.result === '보고 없이 닫혔습니다.'));
+  assert.ok(p2.ledger.tasks.some((t) => t.title === '설정 검토' && t.status === 'unreported' && t.result === '보고 없이 닫혔습니다.'));
+  assert.strictEqual(p2.ledger.counts.unreported, left.length);
+  assert.strictEqual(p2.ledger.counts.blocked, p.ledger.counts.blocked, '막힘·실패 숫자에 넣지 않는다');
+  // 일꾼이 메시지로만 알린 결과를 대장이 적는다. 이미 결과가 있는 일과 남의 일은 못 바꾼다
+  const n = String(left[0].n);
+  assert.strictEqual((await run(['report', 'done', '메시지로 받은 결과', '--task', n], LEADER)).code, 0);
+  const fixed = orch.readLedger(LEADER, home).tasks.find((t) => String(t.n) === n);
+  assert.deepStrictEqual([fixed.status, fixed.result, fixed.noReport], ['done', '메시지로 받은 결과', undefined]);
+  assert.match((await run(['report', 'failed', 'x', '--task', n], LEADER)).err, /no unreported task/);
+  assert.strictEqual((await run(['report', 'done', 'x', '--task', n], OTHER_LEADER)).code, 1);
+  // 0.64.0 전에 failed + noReport로 적힌 일도 보고 확인 필요로 보인다
+  assert.strictEqual(orch.taskStatus({ status: 'failed', noReport: true }), 'unreported');
 });
 
 test('시작 크기는 사람이 준 첫 질문의 첫 답이다(Watchtower의 모델 정하기 답은 뺀다). 첫 답보다 10만 커지면 large', () => {
@@ -858,6 +875,15 @@ test('깨우기 훅 넣기·빼기: 다른 설정은 두고 우리 Stop 훅만 �
     const d = JSON.parse(fs.readFileSync(f, 'utf8'));
     assert.deepStrictEqual(d.permissions, other.permissions, '다른 설정은 그대로');
     assert.strictEqual(d.hooks.Stop.length, 2);
+    assert.deepStrictEqual([d.hooks.SessionStart[0].matcher, d.hooks.PreToolUse[0].matcher], ['compact', 'Agent|Task']);
+    assert.match(d.hooks.SessionStart[0].hooks[0].command, /wt-orch" hook-compact$/);
+    assert.match(d.hooks.PreToolUse[0].hooks[0].command, /wt-orch" hook-agent$/);
+    // 예전 판이 Stop 훅만 넣은 폴더: 나머지 둘만 더하고 Stop은 두 번 넣지 않는다
+    fs.writeFileSync(f, JSON.stringify({ ...d, hooks: { Stop: d.hooks.Stop } }));
+    assert.strictEqual(ext._test.hasLeadHooks(project), false);
+    assert.strictEqual(await ext._test.setWakeHook(project, true), true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')), d);
+    assert.strictEqual(ext._test.hasLeadHooks(project), true);
     assert.deepStrictEqual(d.hooks.Stop[0], other.hooks.Stop[0], '남의 Stop 훅은 그대로');
     const h = d.hooks.Stop[1].hooks[0];
     assert.strictEqual(h.asyncRewake, true);
@@ -1036,3 +1062,127 @@ test('wt-orch open: CLI 미리 검사도 장부에 적힌 그 대장의 상한(4
 });
 
 test.after(() => { ext.deactivate(); });
+
+// ---------- 0.64.0: 대장 잊음 방지, 지시문 같이 넘기기, 자동 닫기 ----------
+const hookRun = async (cmd, input, sid) => {
+  const out = [];
+  const code = await orch.main([cmd], { CLAUDE_CODE_SESSION_ID: sid }, home, { out: (s) => out.push(s), err: () => {}, stdin: typeof input === 'string' ? input : JSON.stringify(input) });
+  const t = out.join('');
+  return { code, h: t ? JSON.parse(t).hookSpecificOutput : null };
+};
+
+test('hook-agent: 오케스트레이션을 켠 그룹의 대장만 일반 하위 에이전트를 막고, 찾기용과 다른 세션은 그대로 둔다', async () => {
+  ext._test.syncLeaders();
+  const ask = (type, sid, extra) => hookRun('hook-agent', { session_id: sid, tool_name: 'Agent', tool_input: { prompt: 'x', ...(type ? { subagent_type: type } : {}) }, ...extra }, sid);
+  for (const type of ['', 'general-purpose', 'fork', 'Plan']) {
+    const r = await ask(type, LEADER);
+    assert.strictEqual(r.code, 0);
+    assert.strictEqual(r.h && r.h.permissionDecision, 'deny', type || '(종류 없음)');
+    assert.match(r.h.permissionDecisionReason, /session-watchtower\/bin\/wt-orch open --model/, '전체 경로를 알려 준다');
+  }
+  assert.strictEqual((await ask('Explore', LEADER)).h, null);
+  assert.strictEqual((await ask('', LEADER, { agent_id: 'a1' })).h, null, '하위 에이전트 안에서 부른 것은 보지 않는다');
+  for (const sid of [MEMBER, LONER, NOLEAD]) assert.strictEqual((await ask('', sid)).h, null, '대장이 아니면 막지 않는다');
+  for (const bad of ['', '{ broken', 'null']) assert.deepStrictEqual(await hookRun('hook-agent', bad, LEADER), { code: 0, h: null }, '훅이 잘못돼도 대장을 막지 않는다');
+  // 스위치를 끄면 풀린다
+  const gf = path.join(stub.context.globalStorageUri.fsPath, 'session-groups.json');
+  const keep = fs.readFileSync(gf, 'utf8');
+  const g = JSON.parse(keep);
+  delete g.groups.find((x) => x.id === 'gtest').orch;
+  fs.writeFileSync(gf, JSON.stringify(g)); fs.utimesSync(gf, 1, 1);
+  ext._test.syncLeaders();
+  assert.strictEqual((await ask('', LEADER)).h, null);
+  fs.writeFileSync(gf, keep); fs.utimesSync(gf, 2, 2);
+  ext._test.syncLeaders();
+  assert.strictEqual((await ask('', LEADER)).h.permissionDecision, 'deny');
+});
+
+test('hook-compact: 압축된 대장에게 규칙·명령 경로·열린 일꾼을 다시 주고, 안내문을 다시 읽게 한다', async () => {
+  await run(['help'], LEADER);
+  assert.doesNotMatch((await run(['list'], LEADER)).out, /leader guide has changed/);
+  const r = await hookRun('hook-compact', { session_id: LEADER, source: 'compact' }, LEADER);
+  assert.strictEqual(r.h.hookEventName, 'SessionStart');
+  assert.match(r.h.additionalContext, /lead of the group "시험 그룹"/);
+  assert.match(r.h.additionalContext, /Do not use the Agent tool/);
+  assert.ok(r.h.additionalContext.includes(path.join(home, '.claude', 'session-watchtower', 'bin', 'wt-orch') + ' open'));
+  assert.ok(r.h.additionalContext.length < 10000, 'Claude Code가 자르는 길이보다 짧다');
+  assert.match((await run(['list'], LEADER)).out, /leader guide has changed|have not read it yet/);
+  assert.strictEqual((await hookRun('hook-compact', { session_id: LONER, source: 'compact' }, LONER)).h, null);
+});
+
+test('안내문과 역할 안내가 하위 에이전트 대신 일꾼을 쓰라고 말한다', () => {
+  assert.match(orch.HELP, /not to subagents/);
+  assert.match(ext._test.roleBrief('gtest', LEADER), /하위 에이전트\(Agent 도구\)가 아니라 일꾼 세션/);
+});
+
+const FIN = {};
+const freeWorkers = () => orch.updateLedger(LEADER, home, (d) => { for (const w of d.workers) if (!w.closedAt) w.closedAt = 1; });
+test('open --message-file: 지시문이 새 세션의 첫 질문에 실리고, 대장이 쓴 글이라는 말과 끝 보고 방법이 붙는다', async () => {
+  freeWorkers();
+  const f = path.join(home, 'brief.md');
+  fs.writeFileSync(f, '목표: 표 정리\n"따옴표"와 $HOME `그대로`\n');
+  let r = await run(['open', '--model', 'sonnet', '--title', '지시 일꾼', '--task', '표 정리', '--message-file', f], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /starts when you send one line with SendMessage to: 지시 일꾼/);
+  const sent = fs.readFileSync(path.join(home, 'last-prompt.txt'), 'utf8');
+  assert.ok(sent.startsWith('This conversation was started by Session Watchtower to set its model.'), '시작 크기·안 쓴 일꾼 계산에서 빠지는 머리말');
+  assert.ok(sent.includes('목표: 표 정리\n"따옴표"와 $HOME `그대로`'), '글이 그대로 간다');
+  assert.match(sent, /not by the user/);
+  assert.match(sent, /wt-orch report done\|failed\|blocked/);
+  FIN.sid = orch.readLedger(LEADER, home).workers.find((w) => w.title === '지시 일꾼' && !w.closedAt).sid;
+  for (const [args, re] of [[['--message-file', path.join(home, 'none.md')], /could not read the instructions/], [['--message-file', path.join(home, 'empty.md')], /are empty/], [['--message-file', path.join(home, 'long.md')], /too long/]]) {
+    fs.writeFileSync(path.join(home, 'empty.md'), ' \n'); fs.writeFileSync(path.join(home, 'long.md'), 'x'.repeat(20001));
+    r = await run(['open', '--model', 'sonnet', '--title', '안 열림', ...args], LEADER);
+    assert.strictEqual(r.code, 1); assert.match(r.err, re);
+  }
+  assert.ok(!orch.readLedger(LEADER, home).workers.some((w) => w.title === '안 열림'));
+});
+
+test('자동 닫기: 모두 끝(done)·인계 있음·10분 넘게 쉼일 때만 닫고, 보고 있는 탭·이름이 같은 세션은 두고, 스위치가 꺼지면 닫지 않는다', async () => {
+  const P = 'mainThreadWebview-claudeVSCodePanel';
+  const hf = path.join(home, '끝-인계.md'); fs.writeFileSync(hf, '# 끝\n');
+  const closed = () => !!orch.readLedger(LEADER, home).workers.find((w) => w.sid === FIN.sid).closedAt;
+  const age = (min, status) => {
+    orch.updateLedger(LEADER, home, (d) => { for (const t of d.tasks) if (t.worker === FIN.sid) t.checked = Date.now() - min * 60000; });
+    for (const n of fs.readdirSync(sessDir)) { const x = JSON.parse(fs.readFileSync(path.join(sessDir, n), 'utf8')); if (x.sessionId === FIN.sid) fs.writeFileSync(path.join(sessDir, n), JSON.stringify({ ...x, status: status || 'idle', statusUpdatedAt: Date.now() - min * 60000 })); }
+  };
+  const put = (activeWorker) => stub.setTabs([[{ label: '시험대장', viewType: P, active: !activeWorker }, { label: '지시 일꾼', viewType: P, active: !!activeWorker }]]);
+  const labels = closingTabs();
+  const tick = async () => { await ext._test.closeFinishedWorkers(); return closed(); };
+  try {
+    put(); age(30);
+    assert.strictEqual(await tick(), false, '보고 전(하는 중)');
+    await run(['report', 'blocked', '사용자 결정 필요', '--handoff', hf], FIN.sid); age(30);
+    assert.strictEqual(await tick(), false, '막힘은 대장 답을 기다린다');
+    orch.updateLedger(LEADER, home, (d) => { for (const t of d.tasks) if (t.worker === FIN.sid) { t.status = 'done'; delete t.handoff; } });
+    assert.strictEqual(await tick(), false, '인계 파일 없음');
+    await run(['report', 'done', '끝', '--task', String(orch.readLedger(LEADER, home).tasks.find((t) => t.worker === FIN.sid).n), '--handoff', hf], FIN.sid);
+    age(5); assert.strictEqual(await tick(), false, '끝난 지 10분이 안 됨');
+    age(30, 'busy'); assert.strictEqual(await tick(), false, '일하는 중');
+    age(30, 'waiting'); assert.strictEqual(await tick(), false, '사용자를 기다림');
+    age(30); put(true); assert.strictEqual(await tick(), false, '사용자가 보고 있는 탭');
+    put(); liveSession(LONER, '지시 일꾼');
+    assert.strictEqual(await tick(), false, '이름이 같은 다른 세션이 떠 있음');
+    setLiveName(LONER, '혼자');
+    stub.setTabs([]); assert.strictEqual(await tick(), false, '탭이 없는 창(다른 창의 일꾼)');
+    put();
+    await run(['assign', '지시 일꾼', '다음 일'], LEADER);
+    assert.strictEqual(await tick(), false, '다음 일을 맡김');
+    orch.updateLedger(LEADER, home, (d) => { d.tasks = d.tasks.filter((t) => t.title !== '다음 일'); });
+    assert.deepStrictEqual(labels, []);
+    assert.strictEqual(await tick(), true);
+    assert.deepStrictEqual(labels, ['지시 일꾼']);
+    assert.ok(!groups().find((g) => g.id === 'gtest').members[FIN.sid], '그룹에서도 빠진다');
+  } finally { stub.setTabs([]); }
+});
+
+test('close: 일하던 일꾼이 차례를 마치면 기다렸다가 닫는다', async () => {
+  freeWorkers();
+  assert.strictEqual((await run(['open', '--model', 'sonnet', '--title', '마무리 일꾼'], LEADER)).code, 0);
+  const sid = orch.readLedger(LEADER, home).workers.find((w) => w.title === '마무리 일꾼').sid;
+  setStatus(sid, 'busy');
+  setTimeout(() => setStatus(sid, 'idle'), 200);
+  const r = await run(['close', '마무리 일꾼', '--no-handoff'], LEADER);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /Closed "마무리 일꾼"/);
+});

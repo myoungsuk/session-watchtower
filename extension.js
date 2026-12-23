@@ -1565,7 +1565,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 공유 메모에 적습니다.' : '이 그룹에는 Claude Code 세션과 Codex 세션이 섞여 있어 서로 메시지를 직접 보낼 수 없습니다. 주고받을 내용은 사용자에게 전해 달라고 합니다.');
     if (memo) r.push('일을 멈추거나 대화를 정리하기 전에 공유 메모의 "인계"에 넘길 내용을 짧게 적습니다.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
-    if (isLead && g.orch) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 일꾼마다 할 일에 맞는 역할을 직접 정하고(배포 역할은 주지 않음), 첫 메시지에 목표·완료 기준·먼저 읽을 파일을 주고, 닫기 전에 인계 파일을 받습니다. 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
+    if (isLead && g.orch) L1.push('', `일꾼 세션 열기: 일꾼이 더 필요하면 사용자에게 묻지 않고 직접 엽니다(동시에 ${orchCfg().maxWorkers}개까지). 일꾼마다 할 일에 맞는 역할을 직접 정하고(배포 역할은 주지 않음), 첫 메시지에 목표·완료 기준·먼저 읽을 파일을 주고, 닫기 전에 인계 파일을 받습니다. 검토를 포함해 맡길 일은 하위 에이전트(Agent 도구)가 아니라 일꾼 세션으로 엽니다. 찾기만 하는 Explore는 써도 됩니다. 대화가 압축된 뒤에도 같습니다. 처음 한 번 \`${orchShimPath()} help\`를 읽고 그대로 따릅니다.`);
     if (isLead) {
       L1.push('', '역할 나누기 (대장이 스스로 합니다):', `- 팀 명단: ${rosterPath(groupId) || '(없음)'}`,
         '  Session Watchtower가 그룹에 세션이 들어오거나 빠질 때, 상태·역할이 바뀔 때마다 새로 쓰는 파일입니다. 보고를 받을 때와 새 일을 나눌 때마다 다시 읽습니다.');
@@ -1602,7 +1602,7 @@ function roleBrief(groupId, sid) {
     if (mixed) r.push(memo ? 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Exchange work through the shared memo.' : 'This group mixes Claude Code and Codex sessions, which cannot message each other directly. Ask the user to pass things on.');
     if (memo) r.push('Before you stop or clear the conversation, write a short handoff under "Handoff" in the shared memo.');
     r.forEach((x, i) => L1.push(`${i + 1}. ${x}`));
-    if (isLead && g.orch) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). Give each worker a role that fits its job (never a deploy role), give it the goal, the finish line and the files to read first, and get a handoff file before closing it. First read \`${orchShimPath()} help\` once and follow it.`);
+    if (isLead && g.orch) L1.push('', `Opening workers: when you need more workers, open them yourself without asking the user (at most ${orchCfg().maxWorkers} at a time). Give each worker a role that fits its job (never a deploy role), give it the goal, the finish line and the files to read first, and get a handoff file before closing it. Give work, reviews included, to worker sessions and not to subagents (the Agent tool); Explore, for looking things up, is fine. This holds after your conversation is compacted too. First read \`${orchShimPath()} help\` once and follow it.`);
     if (isLead) {
       L1.push('', 'Handing out roles (the lead does this on its own):', `- Team roster: ${rosterPath(groupId) || '(none)'}`,
         '  Session Watchtower rewrites this file whenever a session joins or leaves the group, or a state or role changes. Re-read it whenever a report comes in and before handing out work.');
@@ -2177,7 +2177,7 @@ async function boardPayload(id) {
       const n = d.tasks.filter((x) => x.worker === sid).length;
       return { tok: tokText(t), tokTip: tokensTip(t) + (n > 1 ? '\n' + L('This worker did {0} tasks; the tokens are for all of them.', n) : '') };
     };
-    const card = (t) => ({ ...cardTok(t.worker), wsid: t.worker || '', n: t.n, status: t.status, title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (t.noReport ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
+    const card = (t) => ({ ...cardTok(t.worker), wsid: t.worker || '', n: t.n, status: orch.taskStatus(t), title: t.title, who: t.worker ? nameNow(t.worker, t.who) : t.who, result: t.result || (orch.taskStatus(t) === 'unreported' ? L('Closed without a report.') : ''), stall: stalls.get(t.n) || '', handoff: t.handoff || '', handoffShown: short(t.handoff), at: t.checked ? shortWhen(t.checked) : '' });
     const past = (t) => (t.status === 'done' || t.status === 'failed') && !((t.checked || 0) >= today0.getTime());
     ledger.tasks = d.tasks.filter((t) => !past(t)).reverse().map(card);
     ledger.old = d.tasks.filter(past).slice(-20).reverse().map(card);
@@ -2186,7 +2186,8 @@ async function boardPayload(id) {
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
     ledger.counts = {
       doing: d.tasks.filter((t) => t.status === 'doing').length,
-      blocked: d.tasks.filter((t) => t.status === 'blocked' || t.status === 'failed').length,
+      blocked: d.tasks.filter((t) => t.status === 'blocked' || (t.status === 'failed' && !t.noReport)).length,
+      unreported: d.tasks.filter((t) => t.status === 'unreported').length,
       doneToday: d.tasks.filter((t) => t.status === 'done' && t.checked >= day0.getTime()).length,
     };
     ledger.open = orch.openWorkers(d).length;
@@ -2346,7 +2347,7 @@ function boardStrings() {
     range: L('{0}–{1} of {2}', '{0}', '{1}', '{2}'), perPage: L('{0} per page · change', '{0}'), noReply: L('(no written answer)'),
     orchTitle: L('Workers and tasks'), orchTip: L('The lead\'s task list (wt-orch): the workers it opened, their roles and models, the tasks it gave and the results they reported. The lead talks to workers with SendMessage, so this work is not in "Instructions and results".'),
     orchNone: L('The lead has not opened a worker yet.'), handoff: L('Handoff'), oldTasks: L('Earlier tasks ({0})', '{0}'), noOpenWorkers: L('No worker is open now.'),
-    tdoing: L('doing'), tdone: L('done'), tfailed: L('failed'), tblocked: L('blocked'), twait: L('waiting'), ttodo: L('to do'), openFileTip: L('Open this file'),
+    tdoing: L('doing'), tdone: L('done'), tfailed: L('failed'), tblocked: L('blocked'), tunreported: L('check the report'), twait: L('waiting'), ttodo: L('to do'), openFileTip: L('Open this file'),
     orchOn: L('Orchestration on'), orchOff: L('Orchestration off'), orchPillTip: L('Whether the lead of this group may open worker sessions by itself (wt-orch). Change it with the switch on the group row.'),
     openWorkers: L('Open workers'), uncommittedTip: L('Files changed by the sessions of this group and not committed yet'),
     commitsTip: L('Commits by the sessions of this group within the time range chosen for the board ({0})', '{0}'), recentCommits: L('Recent commits'),
@@ -2747,7 +2748,7 @@ function boardHtml(webview) {
   .unc { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--run)); cursor: help; }
   .item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; margin: 4px 0; }
   .item.doing { border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
-  .item.wait, .item.blocked { border-color: color-mix(in srgb, var(--run) 75%, transparent); border-style: dashed; }
+  .item.wait, .item.blocked, .item.unreported { border-color: color-mix(in srgb, var(--run) 75%, transparent); border-style: dashed; }
   .item.failed { border-color: color-mix(in srgb, var(--bad) 70%, transparent); }
   .item .ttl { font-weight: 600; overflow-wrap: anywhere; }
   .item .sub { font-size: 12px; color: var(--vscode-descriptionForeground); }
@@ -2757,9 +2758,9 @@ function boardHtml(webview) {
   .mk.done { background: var(--ok); color: var(--vscode-editor-background); }
   .mk.done::after { content: "✓"; }
   /* "기다림" 표시는 위쪽 결정 대기 줄의 .wait(칸 나누기·위아래 여백)를 같이 받아 "!"가 고리 왼쪽 아래로 밀려 고리가 깨져 보였다. 그 값을 되돌린다 */
-  .mk.wait, .mk.blocked { background: var(--run); padding: 0; grid-template-columns: none; gap: 0; }
+  .mk.wait, .mk.blocked, .mk.unreported { background: var(--run); padding: 0; grid-template-columns: none; gap: 0; }
   /* 작은 고리 안의 "!" 글자는 13px 표시에서 뭉개져 보여서, 끝 표시(✓)처럼 채운 원에 막대와 점을 그린다 */
-  .mk.wait::after, .mk.blocked::after { content: ""; width: 2px; height: 62%; background: var(--vscode-editor-background); -webkit-mask: linear-gradient(#000 0 0) top / 100% 62% no-repeat, linear-gradient(#000 0 0) bottom / 100% 22% no-repeat; mask: linear-gradient(#000 0 0) top / 100% 62% no-repeat, linear-gradient(#000 0 0) bottom / 100% 22% no-repeat; }
+  .mk.wait::after, .mk.blocked::after, .mk.unreported::after { content: ""; width: 2px; height: 62%; background: var(--vscode-editor-background); -webkit-mask: linear-gradient(#000 0 0) top / 100% 62% no-repeat, linear-gradient(#000 0 0) bottom / 100% 22% no-repeat; mask: linear-gradient(#000 0 0) top / 100% 62% no-repeat, linear-gradient(#000 0 0) bottom / 100% 22% no-repeat; }
   .mk.failed { border: 2px solid var(--bad); color: var(--bad); }
   .mk.failed::after { content: "×"; }
   .mk.todo { border: 1.5px solid var(--vscode-descriptionForeground); }
@@ -2889,7 +2890,7 @@ function boardHtml(webview) {
     // 대장 이름 칩은 그리지 않는다: 오케스트레이션에서는 거의 모든 일이 대장 몫이라 같은 칩만 줄줄이 붙는다. 사용자·일꾼 칩만 남긴다
     const leadKey = p.lead ? String(p.lead.title || '').toLowerCase() : '';
     const whoChip = (who) => { if (!who || (leadKey && String(who).toLowerCase() === leadKey)) return ''; const c = colorBy.get(String(who).toLowerCase()); return '<span class="who' + (c >= 0 ? ' c' + c : '') + '">' + esc(who) + '</span>'; };
-    const stl = { doing: S.tdoing, done: S.tdone, failed: S.tfailed, blocked: S.tblocked, wait: S.twait, todo: S.ttodo };
+    const stl = { doing: S.tdoing, done: S.tdone, failed: S.tfailed, blocked: S.tblocked, unreported: S.tunreported, wait: S.twait, todo: S.ttodo };
     const mk = (st) => '<span class="mk ' + esc(st) + '"' + (stl[st] ? ' title="' + esc(stl[st]) + '"' : '') + '></span>';
     // 머리: 이름, 상태 알약, 단추, 맡긴 일 숫자, 거르기·찾기
     const waitingN = p.waiting.length;
@@ -2902,7 +2903,7 @@ function boardHtml(webview) {
       + '<div class="btns"><button data-act="add">' + esc(S.addSessions) + '</button><button data-act="planTeam" title="' + esc(S.planTip) + '">' + esc(S.plan) + '</button><button data-act="copyBoard">' + esc(S.copyBoard) + '</button><button data-act="refresh">' + esc(S.refresh) + '</button></div></div>';
     if (p.ledger) {
       const c = p.ledger.counts;
-      h += '<div class="counts" title="' + esc(S.orchTip) + '"><span>' + esc(S.givenTasks) + '</span><span class="k">' + mk('doing') + esc(S.tdoing) + ' ' + c.doing + '</span><span class="k">' + mk('blocked') + esc(S.tblocked) + ' ' + c.blocked + '</span><span class="k">' + mk('done') + esc(S.doneToday) + ' ' + c.doneToday + '</span></div>';
+      h += '<div class="counts" title="' + esc(S.orchTip) + '"><span>' + esc(S.givenTasks) + '</span><span class="k">' + mk('doing') + esc(S.tdoing) + ' ' + c.doing + '</span><span class="k">' + mk('blocked') + esc(S.tblocked) + ' ' + c.blocked + '</span>' + (c.unreported ? '<span class="k">' + mk('unreported') + esc(S.tunreported) + ' ' + c.unreported + '</span>' : '') + '<span class="k">' + mk('done') + esc(S.doneToday) + ' ' + c.doneToday + '</span></div>';
     }
     if (p.members.length > 1) {
       h += '<div class="filters"><span class="chip' + (flt ? '' : ' sel') + '" data-flt="">' + esc(S.all) + '</span>'
@@ -4664,7 +4665,8 @@ async function finishHandoff(old, noteFile) {
 // 모델을 정한 새 세션을 만들어 이 창의 탭으로 열고, 대장의 그룹에 넣고, 장부(orch.js)에 적은 뒤 답 파일을 쓴다.
 // 대장의 작업 폴더가 열린 창만 받고(새 창을 열지 않는다), 한 창만 받는다(이름 바꾸기로 가져감).
 // 사용자가 만든 그룹의 대장만, 그 그룹의 오케스트레이션 스위치(groups의 orch)가 켜져 있을 때만 연다. 그룹 밖 세션·구성원·일꾼은 못 연다.
-// 지시·끝 보고·깨우기는 Claude Code의 SendMessage가 맡는다. 이 확장은 AI에게 글을 보내지 않는다.
+// 지시·끝 보고·깨우기는 Claude Code의 SendMessage가 맡는다. 대장이 open에 지시문을 같이 주면 새 세션의 첫 질문에 싣기만 하고,
+// 일을 시작하게 하는 말은 대장이 SendMessage로 보낸다(패널의 탭 열기 명령은 첫 글을 입력칸에 채우기만 하고 보내지 않는다, 2.1.356에서 확인).
 const ORCH_POLL_MS = 2000;
 const ORCH_OPEN_WAIT_MS = 30000; // 탭을 연 뒤 Claude Code가 그 세션을 띄울 때까지
 // Claude Code는 새 탭을 연 뒤 입력칸 포커스를 확인하며 그 탭이 앞에 있으면 한 번 더 앞으로 올린다(2.1.347: 200ms + 왕복 최대 800ms 안).
@@ -4714,7 +4716,19 @@ function installOrchShim() {
 function startOrchestration() {
   if (orchTimer) { clearInterval(orchTimer); orchTimer = null; }
   if (loadGroups().groups.some((g) => g.orch)) installOrchShim();
-  orchTimer = setInterval(() => { takeOrchRequests(); }, ORCH_POLL_MS);
+  syncLeaders();
+  let n = 0;
+  orchTimer = setInterval(() => {
+    takeOrchRequests();
+    if (++n % 5 === 0) { syncLeaders(); closeFinishedWorkers(); }
+  }, ORCH_POLL_MS);
+}
+
+// 대장 훅(wt-orch hook-compact·hook-agent)은 VS Code의 그룹을 읽지 못한다: 스위치를 켠 그룹의 대장을 orch/leaders.json에 적어 둔다
+function syncLeaders() {
+  const leaders = {};
+  for (const g of loadGroups().groups) { const l = g.orch && leadOf(g); if (l) leaders[l] = g.name; }
+  try { orch.writeLeaders(HOME, leaders); } catch { /* 못 쓰면 다음 확인 때 다시 */ }
 }
 
 // 대장이 이끄는 그룹(사용자가 그룹을 만들고 대장을 정한 것만. 자동으로 만들지 않는다)
@@ -4728,11 +4742,14 @@ function toggleGroupOrch(id) {
   const on = !cur.orch;
   updateGroups((d) => { const g = d.groups.find((x) => x.id === id); if (!g) return false; if (on) g.orch = true; else delete g.orch; });
   if (on) installOrchShim();
+  syncLeaders();
   vscode.window.setStatusBarMessage(on ? L('Orchestration is on for the group "{0}".', cur.name) : L('Orchestration is off for the group "{0}".', cur.name), 4000);
   if (on) toggleWakeHook(true); // 아직 없으면 넣을지 한 번 묻는다
 }
 
-// 대장 깨우기 훅: 이 폴더의 .claude/settings.local.json에 Stop 훅(asyncRewake)을 넣는다. 대장이 턴을 끝낼 때마다 Claude Code가
+// 대장 훅 셋을 이 폴더의 .claude/settings.local.json에 넣는다. 대장이 아닌 세션에서는 모두 바로 끝난다.
+// SessionStart(compact): 압축 요약에서 빠진 대장 규칙과 명령 경로를 다시 넣는다. PreToolUse(Agent): 대장이 일을 하위 에이전트로 돌리면 막는다.
+// Stop(asyncRewake): 대장 깨우기. 대장이 턴을 끝낼 때마다 Claude Code가
 // wt-orch hook-stop을 백그라운드로 돌리고, 일꾼이 사용자를 기다리거나 멈추면 그 명령이 2로 끝나며 쉬고 있던 대장을 깨운다.
 // 대장이 아닌 세션에서는 바로 끝난다. 남의 설정 파일을 고치는 일이라 사용자가 고를 때만 넣는다(그룹 스위치를 켤 때 묻거나 명령)
 const WAKE_HOOK_TIMEOUT_S = 86400;
@@ -4742,6 +4759,20 @@ function wakeHookEntry() {
   return process.platform === 'win32'
     ? { type: 'command', shell: 'powershell', asyncRewake: true, timeout: WAKE_HOOK_TIMEOUT_S, command: `& '${shim}' hook-stop; exit $LASTEXITCODE` }
     : { type: 'command', asyncRewake: true, timeout: WAKE_HOOK_TIMEOUT_S, command: `"${shim}" hook-stop` };
+}
+const shimHook = (cmd) => (process.platform === 'win32'
+  ? { type: 'command', shell: 'powershell', timeout: 10, command: `& '${orchShimPath()}' ${cmd}; exit $LASTEXITCODE` }
+  : { type: 'command', timeout: 10, command: `"${orchShimPath()}" ${cmd}` });
+const LEAD_HOOKS = [
+  { event: 'Stop', re: orch.WAKE_HOOK_RE, make: () => ({ hooks: [wakeHookEntry()] }) },
+  { event: 'SessionStart', re: orch.leadHookRe('hook-compact'), make: () => ({ matcher: 'compact', hooks: [shimHook('hook-compact')] }) },
+  { event: 'PreToolUse', re: orch.leadHookRe('hook-agent'), make: () => ({ matcher: 'Agent|Task', hooks: [shimHook('hook-agent')] }) },
+];
+// 이 폴더 설정에 대장 훅 셋이 모두 있는가(예전 판이 Stop만 넣은 폴더는 아니다)
+function hasLeadHooks(folder) {
+  let t = '';
+  try { t = fs.readFileSync(settingsLocalOf(folder), 'utf8'); } catch { return false; }
+  return LEAD_HOOKS.every((h) => h.re.test(t));
 }
 // asyncRewake를 아는 Claude Code(이 PC에 남은 가장 옛 판 2.1.327에 있음). 모르는 판은 이 훅을 기다리는 보통 Stop 훅으로 돌려
 // 일꾼이 기다릴 때까지 대장의 턴이 끝나지 않을 수 있다(추정). 그래서 판을 모르거나 더 옛 판이면 넣지 않는다
@@ -4785,9 +4816,10 @@ async function setWakeHook(folder, on) {
   try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return { error: L('Could not read {0}: {1}', f, String(e.message || e)) }; }
   if (!d || typeof d !== 'object' || Array.isArray(d)) return { error: L('Could not read {0}: {1}', f, 'not a JSON object') };
   const hooks = d.hooks && typeof d.hooks === 'object' ? d.hooks : {};
-  const stop = Array.isArray(hooks.Stop) ? hooks.Stop : [];
-  const has = stop.some((x) => orch.WAKE_HOOK_RE.test(JSON.stringify(x)));
-  if (has === on) return false;
+  const listOf = (h) => (Array.isArray(hooks[h.event]) ? hooks[h.event] : []);
+  const isIn = (h) => listOf(h).some((x) => h.re.test(JSON.stringify(x)));
+  const todo = LEAD_HOOKS.filter((h) => isIn(h) !== on);
+  if (!todo.length) return false;
   let git = {};
   if (on) {
     const old = wakeHookTooOld();
@@ -4795,8 +4827,10 @@ async function setWakeHook(folder, on) {
     git = await keepSettingsLocalOutOfGit(folder);
     if (git.error) return git;
   }
-  hooks.Stop = on ? [...stop, { hooks: [wakeHookEntry()] }] : stop.filter((x) => !orch.WAKE_HOOK_RE.test(JSON.stringify(x)));
-  if (!hooks.Stop.length) delete hooks.Stop;
+  for (const h of todo) {
+    hooks[h.event] = on ? [...listOf(h), h.make()] : listOf(h).filter((x) => !h.re.test(JSON.stringify(x)));
+    if (!hooks[h.event].length) delete hooks[h.event];
+  }
   d.hooks = hooks;
   if (!Object.keys(hooks).length) delete d.hooks;
   try {
@@ -4811,16 +4845,16 @@ async function setWakeHook(folder, on) {
 async function toggleWakeHook(ask) {
   const folder = mcpFolder();
   if (!folder) return vscode.window.showInformationMessage(L('Open a folder first; the new session works in it.'));
-  const has = orch.wakeHookFor(folder, HOME);
-  const what = L('Wake the lead automatically: Claude Code then watches the workers each time the lead\'s turn ends and wakes the lead when a worker waits for you or stalls. This adds a Stop hook to {0}.', settingsLocalOf(folder));
+  const has = hasLeadHooks(folder);
+  const what = L('Keep the lead on track: Claude Code wakes the lead when a worker waits for you or stalls, gives it the orchestration rules again after its conversation is compacted, and stops it from giving work to subagents instead of workers. This adds three hooks (Stop, SessionStart, PreToolUse) to {0}.', settingsLocalOf(folder));
   if (ask && (has || wakeHookTooOld())) return undefined; // 스위치를 켤 때는 넣을 수 있을 때만 묻는다
-  const add = L('Add the hook'), remove = L('Remove the hook');
-  const pick = await vscode.window.showInformationMessage(has ? L('The lead wake-up hook is on for this folder. Remove it?') : what, ...(has ? [remove] : [add]));
+  const add = L('Add the hooks'), remove = L('Remove the hooks');
+  const pick = await vscode.window.showInformationMessage(has ? L('The lead hooks are on for this folder. Remove them?') : what, ...(has ? [remove] : [add]));
   if (!pick) return undefined;
   const r = await setWakeHook(folder, !has);
   if (r && r.error) return vscode.window.showWarningMessage(r.error, { modal: true });
-  if (r && r.excluded) vscode.window.showInformationMessage(L('The lead wake-up hook is on for this folder. So that git does not commit it, {0} now has a line for .claude/settings.local.json.', r.excluded));
-  else vscode.window.setStatusBarMessage(has ? L('The lead wake-up hook is off for this folder.') : L('The lead wake-up hook is on for this folder.'), 5000);
+  if (r && r.excluded) vscode.window.showInformationMessage(L('The lead hooks are on for this folder. So that git does not commit it, {0} now has a line for .claude/settings.local.json.', r.excluded));
+  else vscode.window.setStatusBarMessage(has ? L('The lead hooks are off for this folder.') : L('The lead hooks are on for this folder.'), 5000);
   return undefined;
 }
 
@@ -4956,7 +4990,8 @@ async function orchOpen(id, req, leaderLive) {
     wt = { name, branch: 'worktree-' + name, path: path.join(cwd, '.claude', 'worktrees', name) };
   }
   let made;
-  try { made = await createModelSession(req.model, title, cwd, wt && wt.name); } catch (e) { made = { error: String((e && e.message) || e) }; }
+  const message = typeof req.message === 'string' ? req.message : '';
+  try { made = await createModelSession(req.model, title, cwd, wt && wt.name, message ? orch.briefPrompt(leaderLive.name, message, HOME) : undefined); } catch (e) { made = { error: String((e && e.message) || e) }; }
   if (made.error) { orch.dropReservation(req.leader, HOME, id); return orch.respond(id, HOME, { ok: false, error: made.error }); }
   const leaderTitle = (sessionBySid(req.leader) || {}).title || leaderLive.name;
   joinLeaderGroup(req.leader, leaderTitle, made.sid, role);
@@ -5016,7 +5051,7 @@ async function orchOpen(id, req, leaderLive) {
   orch.recordWorker(req.leader, HOME, { sid: made.sid, name, title, role, model: req.model, cwd: folder, worktree: wt ? wt.name : '', leaderName: leaderLive.name }, id);
   // 새 일꾼은 CLAUDE.md와 대장의 첫 메시지만 안다. 프로젝트 안내(CLAUDE.md)가 없으면 대장에게 알린다
   const guide = ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')].some((f) => { try { return fs.statSync(path.join(cwd, f)).isFile(); } catch { return false; } });
-  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd, mode, folder: live ? live.cwd : '', ...(wt ? { worktree: wt } : {}), sharedWith });
+  return orch.respond(id, HOME, { ok: true, sid: made.sid, name, title, role, model: req.model, running: !!live, guide, cwd, mode, ...(message ? { briefed: true } : {}), folder: live ? live.cwd : '', ...(wt ? { worktree: wt } : {}), sharedWith });
 }
 
 // 일꾼 역할 바꾸기: 장부와 그룹(대장 그룹에 있는 그 일꾼만)을 같이 바꾼다
@@ -5041,16 +5076,43 @@ async function orchClose(id, req) {
   // leftover: 이미 닫힌 일꾼의 남은 탭만 닫는다(장부·그룹은 그대로)
   const w = d.workers.find((x) => x.sid === req.worker && !x.closedAt === !req.leftover);
   if (!w) return orch.respond(id, HOME, { ok: false, error: req.leftover ? 'no such closed worker' : 'no such open worker' });
+  const r = req.leftover ? await closeWorkerTabs(w) : await closeWorker(req.leader, w);
+  return orch.respond(id, HOME, { ok: true, ...(req.leftover ? {} : { tabClosed: r.tabs > 0 }), ...r });
+}
+
+async function closeWorker(leader, w) {
   const r = await closeWorkerTabs(w);
-  if (req.leftover) return orch.respond(id, HOME, { ok: true, ...r });
-  orch.markClosed(req.leader, HOME, w.sid);
+  orch.markClosed(leader, HOME, w.sid);
   // 닫은 일꾼은 대장 그룹에서도 뺀다: "꺼짐" 카드가 쌓이지 않게. 인계 파일과 맡긴 일은 장부("일꾼과 할 일")에 남는다
   updateGroups((gd) => {
-    const g = gd.groups.find((x) => leadOf(x) === req.leader);
+    const g = gd.groups.find((x) => leadOf(x) === leader);
     if (!g || !g.members[w.sid]) return false;
     delete g.members[w.sid];
   });
-  return orch.respond(id, HOME, { ok: true, tabClosed: r.tabs > 0, ...r });
+  return r;
+}
+
+// 다 끝내고 인계까지 남긴 채 쉬는 일꾼을 닫는다(대장이 닫기를 잊으면 자리와 탭이 남는다). 그 탭이 있는 창만, 사용자가 그 탭을 보고 있지 않을 때만.
+// 탭은 이름으로 찾으므로, 같은 이름의 다른 세션이 떠 있으면 남의 탭을 닫지 않게 건드리지 않는다
+async function closeFinishedWorkers() {
+  if (orchBusy) return;
+  orchBusy = true;
+  try {
+    for (const g of loadGroups().groups) {
+      const leader = g.orch && leadOf(g);
+      if (!leader) continue;
+      const d = orch.readLedger(leader, HOME);
+      if (!orch.openWorkers(d).length) continue;
+      const live = orch.liveSessions(HOME);
+      for (const w of orch.finishedWorkers(d, live)) {
+        const titles = [...new Set([(sessionBySid(w.sid) || {}).title, live.get(w.sid).name, w.title].filter(Boolean))];
+        const tabs = claudeTabsOf(titles);
+        if (!tabs.length || tabs.includes(activeTab())) continue;
+        if ([...live].some(([sid, s]) => sid !== w.sid && titles.includes(s.name))) continue;
+        await closeWorker(leader, w);
+      }
+    }
+  } catch { /* 다음 확인 때 다시 */ } finally { orchBusy = false; }
 }
 
 // 요청 받기: 대장 세션이 살아 있고 그 작업 폴더가 이 창에 열려 있을 때만 가져간다
@@ -6731,4 +6793,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { handoffNewModel, contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { handoffNewModel, contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), closeFinishedWorkers: () => closeFinishedWorkers(), syncLeaders: () => syncLeaders(), hasLeadHooks: (f) => hasLeadHooks(f), roleBrief: (g, sid) => roleBrief(g, sid), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
