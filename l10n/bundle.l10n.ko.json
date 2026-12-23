@@ -572,6 +572,7 @@
   "Could not read {0}: {1}": "{0}을(를) 읽지 못해 바꾸지 않았습니다: {1}",
   "Keep the lead on track: Claude Code wakes the lead when a worker waits for you or stalls, gives it the orchestration rules again after its conversation is compacted, and stops it from giving work to subagents instead of workers. This adds three hooks (Stop, SessionStart, PreToolUse) to {0}.": "대장 훅: 일꾼이 사용자를 기다리거나 멈추면 대장을 깨우고, 대장의 대화가 압축되면 오케스트레이션 규칙을 다시 알려 주고, 대장이 일을 일꾼 대신 하위 에이전트에 맡기면 막습니다. {0}에 훅 셋(Stop, SessionStart, PreToolUse)을 넣습니다.",
   "Add the hooks": "훅 넣기",
+  "The lead hooks are missing in {0}. Without them the lead may forget its workers after its conversation is compacted, use subagents instead, and not wake up when a worker waits for you.": "{0} 폴더에 대장 훅이 빠져 있습니다. 훅이 없으면 대장이 대화가 압축된 뒤 일꾼을 잊거나, 일꾼 대신 하위 에이전트를 쓰거나, 일꾼이 사용자를 기다려도 깨어나지 못할 수 있습니다.",
   "Remove the hooks": "훅 빼기",
   "The lead hooks are on for this folder. Remove them?": "이 폴더에는 대장 훅이 들어 있습니다. 뺄까요?",
   "The lead hooks are off for this folder.": "이 폴더의 대장 훅을 뺐습니다.",

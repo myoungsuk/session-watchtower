@@ -2201,7 +2201,7 @@ async function boardPayload(id) {
   const page = b ? b.saidPage : 0;
   const said = all.slice(page * size, page * size + size).map((x) => ({ ...x, colors: x.sids.map((sid) => (colorOf.has(sid) ? colorOf.get(sid) : -1)) }));
   return {
-    setup, warnings, sync, tableMissing, deployMoved, ledger, tasks, orch: !!g.orch,
+    setup, warnings, sync, tableMissing, hooksMissing: leadHooksMissing(g), deployMoved, ledger, tasks, orch: !!g.orch,
     totals: { uncommitted: members.reduce((a, r) => a + (r.uncommitted ? r.uncommitted.length : 0), 0), commits: members.reduce((a, r) => a + (r.commits || 0), 0) },
     lead: leadRow ? { sid: leadRow.sid, title: leadRow.title, state: leadRow.state, stateLabel: leadRow.stateLabel, canOpen: leadRow.canOpen, color: leadRow.color } : null,
     strings: boardStrings(), id, name: g.name, waiting, members, unknown: unknown.slice(0, 200), unknownMore: Math.max(0, unknown.length - 200),
@@ -2374,6 +2374,7 @@ function boardStrings() {
     notFound: L('session not found on this computer'), inOther: L('in group "{0}"', '{0}'), copySync: L('Copy a note for the lead'),
     deployMoved: L('The deploy role moved: {0} → {1}. Check that the user approved this change; only one session should deploy.', '{0}', '{1}'), deployAck: L('The user approved it'),
     tableMissing: L('The "Sessions and roles" table of the shared memo cannot be read, so the role tags show the roles set by hand.'), copyTableFix: L('Copy a note for the lead to fix the table'),
+    hooksMissing: L('The lead hooks are missing in {0}. Without them the lead may forget its workers after its conversation is compacted, use subagents instead, and not wake up when a worker waits for you.', '{0}'), addHooks: L('Add the hooks'),
     roleNote: L('Role note'), roleNoteTip: L('Copy a note for this session: its group, role and job, the other sessions, the shared memo and how the group works together. Paste it into the session so it knows its role.'),
     setupTitle: L('Getting started'), setup1: L('Put the sessions that work together in this group ({0} so far).', '{0}'), setup2: L('Give each session a role: click the role cell ({0} of {1} set).', '{0}', '{1}'),
     setup3: L('Link or create a shared memo file the sessions read and write.'), setup4: L('Press "Role note" on each row and paste it into that session. The role tag alone is only a label; the session does not know it until you tell it.'),
@@ -2620,6 +2621,8 @@ async function openGroupBoard(id) {
     } else if (m.type === 'ackDeploy') {
       const cur = groupById(g.id);
       if (cur) { ackDeploy(cur); postBoard(g.id); }
+    } else if (m.type === 'addLeadHooks') {
+      addLeadHooks(g.id);
     } else if (m.type === 'copyTableFix') {
       const cur = groupById(g.id);
       if (cur) Promise.resolve(vscode.env.clipboard.writeText(boardTableFixText(cur, effectiveRoles(cur)))).then(() => vscode.window.showInformationMessage(L('Copied a note for the lead to fix the "Sessions and roles" table.')));
@@ -2951,6 +2954,8 @@ function boardHtml(webview) {
     if (p.deployMoved) h += '<div class="warnbox"><b>⚠ ' + esc(String(S.deployMoved || '').replace('{0}', p.deployMoved.from).replace('{1}', p.deployMoved.to)) + '</b> <button data-act="ackDeploy">' + esc(S.deployAck) + '</button></div>';
     // 보드 표를 못 읽음: 꼬리표가 손으로 정한 역할로 돌아가 있다
     if (p.tableMissing) h += '<div class="warnbox"><b>⚠ ' + esc(S.tableMissing) + '</b> <button data-act="copyTableFix">' + esc(S.copyTableFix) + '</button></div>';
+    // 스위치는 켜졌는데 대장 폴더에 대장 훅이 없음
+    if (p.hooksMissing) h += '<div class="warnbox"><b>⚠ ' + esc(String(S.hooksMissing || '').replace('{0}', p.hooksMissing)) + '</b> <button data-act="addLeadHooks">' + esc(S.addHooks) + '</button></div>';
     // 2. 세션 카드: 이름·역할·모델 / 상태·지금 하는 일 / 숫자·단추
     const busyN = p.members.filter((r) => r.state === 'busy').length;
     h += foldHead('sessions', esc(S.sessions) + '<span class="count">' + p.members.length + '</span>' + (busyN ? '<span class="sub2">' + esc(String(S.busyN || '').replace('{0}', busyN)) + '</span>' : ''));
@@ -4720,7 +4725,7 @@ function startOrchestration() {
   let n = 0;
   orchTimer = setInterval(() => {
     takeOrchRequests();
-    if (++n % 5 === 0) { syncLeaders(); closeFinishedWorkers(); }
+    if (++n % 5 === 0) { syncLeaders(); closeFinishedWorkers(); askLeadHooks(); }
   }, ORCH_POLL_MS);
 }
 
@@ -4744,7 +4749,7 @@ function toggleGroupOrch(id) {
   if (on) installOrchShim();
   syncLeaders();
   vscode.window.setStatusBarMessage(on ? L('Orchestration is on for the group "{0}".', cur.name) : L('Orchestration is off for the group "{0}".', cur.name), 4000);
-  if (on) toggleWakeHook(true); // 아직 없으면 넣을지 한 번 묻는다
+  if (on) askLeadHooks(id); // 아직 없으면 넣을지 묻는다
 }
 
 // 대장 훅 셋을 이 폴더의 .claude/settings.local.json에 넣는다. 대장이 아닌 세션에서는 모두 바로 끝난다.
@@ -4773,6 +4778,32 @@ function hasLeadHooks(folder) {
   let t = '';
   try { t = fs.readFileSync(settingsLocalOf(folder), 'utf8'); } catch { return false; }
   return LEAD_HOOKS.every((h) => h.re.test(t));
+}
+// 스위치를 켠 그룹의 대장 폴더에 대장 훅이 하나라도 빠졌으면 그 폴더, 아니면 ''. 그 폴더가 열린 창에서만 본다.
+// 넣을 수 없는 옛 Claude Code와 Codex 대장은 빼고, 위 폴더나 사용자 설정에 넣어 둔 훅도 있는 것으로 본다
+function leadHooksMissing(g) {
+  const s = g.orch && sessionBySid(leadOf(g));
+  if (!s || !s.cwd || s.agent === 'codex' || !(vscode.workspace.workspaceFolders || []).length || !inWorkspace(s) || wakeHookTooOld()) return '';
+  return LEAD_HOOKS.every((h) => orch.wakeHookFor(s.cwd, HOME, h.re)) ? '' : workspaceRootOf(s.cwd);
+}
+// 훅이 빠진 대장 폴더마다 한 번만 넣을지 묻는다(스위치를 켜 둔 채 새 판을 받은 사람도 알게). 방금 스위치를 켠 그룹(id)은 물었던 폴더라도 다시 묻는다.
+// 알림을 놓쳐도 그룹 보드의 경고는 훅을 넣을 때까지 남는다
+const HOOKS_ASKED_KEY = 'claudeSessionChanges.leadHooksAsked';
+function askLeadHooks(id) {
+  for (const g of loadGroups().groups) {
+    const folder = leadHooksMissing(g);
+    const asked = ctx.globalState.get(HOOKS_ASKED_KEY, []);
+    if (!folder || (g.id !== id && asked.includes(folder))) continue;
+    if (!asked.includes(folder)) ctx.globalState.update(HOOKS_ASKED_KEY, [...asked, folder]);
+    toggleWakeHook(folder);
+  }
+}
+// 그룹 보드 경고의 "훅 넣기" 단추
+async function addLeadHooks(id) {
+  const g = groupById(id);
+  const folder = g && leadHooksMissing(g);
+  if (folder) await applyLeadHooks(folder, true);
+  refreshBoards();
 }
 // asyncRewake를 아는 Claude Code(이 PC에 남은 가장 옛 판 2.1.327에 있음). 모르는 판은 이 훅을 기다리는 보통 Stop 훅으로 돌려
 // 일꾼이 기다릴 때까지 대장의 턴이 끝나지 않을 수 있다(추정). 그래서 판을 모르거나 더 옛 판이면 넣지 않는다
@@ -4842,19 +4873,22 @@ async function setWakeHook(folder, on) {
   if (on) installOrchShim();
   return git.excluded ? { excluded: git.excluded } : true;
 }
-async function toggleWakeHook(ask) {
-  const folder = mcpFolder();
+async function toggleWakeHook(askFor) {
+  const folder = askFor || mcpFolder();
   if (!folder) return vscode.window.showInformationMessage(L('Open a folder first; the new session works in it.'));
-  const has = hasLeadHooks(folder);
+  const has = !askFor && hasLeadHooks(folder); // 물을 폴더(askFor)는 훅이 빠진 것을 보고 온 곳이다
   const what = L('Keep the lead on track: Claude Code wakes the lead when a worker waits for you or stalls, gives it the orchestration rules again after its conversation is compacted, and stops it from giving work to subagents instead of workers. This adds three hooks (Stop, SessionStart, PreToolUse) to {0}.', settingsLocalOf(folder));
-  if (ask && (has || wakeHookTooOld())) return undefined; // 스위치를 켤 때는 넣을 수 있을 때만 묻는다
   const add = L('Add the hooks'), remove = L('Remove the hooks');
   const pick = await vscode.window.showInformationMessage(has ? L('The lead hooks are on for this folder. Remove them?') : what, ...(has ? [remove] : [add]));
-  if (!pick) return undefined;
-  const r = await setWakeHook(folder, !has);
+  if (pick) await applyLeadHooks(folder, !has);
+  return undefined;
+}
+async function applyLeadHooks(folder, on) {
+  const r = await setWakeHook(folder, on);
+  refreshBoards();
   if (r && r.error) return vscode.window.showWarningMessage(r.error, { modal: true });
   if (r && r.excluded) vscode.window.showInformationMessage(L('The lead hooks are on for this folder. So that git does not commit it, {0} now has a line for .claude/settings.local.json.', r.excluded));
-  else vscode.window.setStatusBarMessage(has ? L('The lead hooks are off for this folder.') : L('The lead hooks are on for this folder.'), 5000);
+  else vscode.window.setStatusBarMessage(on ? L('The lead hooks are on for this folder.') : L('The lead hooks are off for this folder.'), 5000);
   return undefined;
 }
 
@@ -6714,7 +6748,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeSessionChanges.pickArchiveAfter', pickArchiveAfter),
     vscode.commands.registerCommand('claudeSessionChanges.pickNewSessionTool', pickNewSessionTool),
     vscode.commands.registerCommand('claudeSessionChanges.newSessionWithModel', () => newClaudeSessionWithModel()),
-    vscode.commands.registerCommand('claudeSessionChanges.wakeLeadHook', () => toggleWakeHook(false)),
+    vscode.commands.registerCommand('claudeSessionChanges.wakeLeadHook', () => toggleWakeHook()),
     vscode.commands.registerCommand('claudeSessionChanges.searchConversations', (q) => searchConversations(typeof q === 'string' ? q : '')),
     vscode.commands.registerCommand('claudeSessionChanges.renameSession', (arg) => renameSession(arg)),
     vscode.commands.registerCommand('claudeSessionChanges.createGroup', () => createGroup()),
@@ -6793,4 +6827,4 @@ function deactivate() {
   })]).then(() => undefined);
 }
 
-module.exports = { activate, deactivate, _test: { handoffNewModel, contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), closeFinishedWorkers: () => closeFinishedWorkers(), syncLeaders: () => syncLeaders(), hasLeadHooks: (f) => hasLeadHooks(f), roleBrief: (g, sid) => roleBrief(g, sid), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };
+module.exports = { activate, deactivate, _test: { handoffNewModel, contextGauge, coldOf, handoffBlock, handoffAsk, sameBoardTitle, nextHandoffTitle, setWakeHook: (f, on) => setWakeHook(f, on), setClaudeVersion: (v) => { claudeVersionFixed = v; }, wakeHookEntry: () => wakeHookEntry(), takeOrchRequests: () => takeOrchRequests(), closeFinishedWorkers: () => closeFinishedWorkers(), syncLeaders: () => syncLeaders(), hasLeadHooks: (f) => hasLeadHooks(f), askLeadHooks: (id) => askLeadHooks(id), addLeadHooks: (id) => addLeadHooks(id), roleBrief: (g, sid) => roleBrief(g, sid), boardPayload: (id) => boardPayload(id), tasksView, memoWaitingSection, parseWhen, modelShort, matchDirty, teamDocTemplates, teamDocCheck, boardState: () => (boardHost ? boardHost.state() : 'off'), syncBuiltInBoard: (f) => syncBuiltInBoard(f), takeOpenRequests: () => takeOpenRequests(), canOpenSession: (s) => canOpenSession(s), usageRefreshing: () => usageRefreshing, parseBoardRoles, hunksToSides, applyEdit, displayDir, fmtTime, sidesForCodex, sameTitle, sessionKeyOf, setCodexCli: (v) => { codexCli = v; hasCodexCli.fixed = true; }, setClaudeBin: (p) => { claudeBinFixed = p; } } };

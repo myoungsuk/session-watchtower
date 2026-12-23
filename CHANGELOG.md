@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.64.2
+
+- If a group already had orchestration on when you updated, nothing told you that its folder lacked the new lead hooks. Watchtower now asks once per folder, in the window that has the lead's folder open, whether to add them. The group board shows a warning with an *Add the hooks* button until all three hooks are there. Nothing is written until you choose it, and neither appears when Claude Code is older than 2.1.327.
+
 ## 0.64.1
 
 - The lead may use a subagent while every worker place is taken by a worker that still has work, so it no longer has to wait or do the work itself. If one of those workers has finished its tasks and is idle, the lead is told to close it or give it the task instead. The lead tells you when it used a subagent.

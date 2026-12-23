@@ -221,7 +221,7 @@ function watchPid(leader, home) {
 // 있으면 대장이 턴을 끝낼 때마다 Claude Code가 watch를 다시 걸어 주므로 "Watch: not running"을 보이지 않는다
 const leadHookRe = (cmd) => new RegExp('session-watchtower[\\\\/]+bin[\\\\/]+wt-orch(\\.cmd)?\\b.{0,12}' + cmd);
 const WAKE_HOOK_RE = leadHookRe('hook-stop');
-function wakeHookFor(cwd, home) {
+function wakeHookFor(cwd, home, re = WAKE_HOOK_RE) {
   const files = [path.join(home || os.homedir(), '.claude', 'settings.json')];
   for (let d = cwd ? path.resolve(cwd) : ''; d; ) {
     files.push(path.join(d, '.claude', 'settings.local.json'), path.join(d, '.claude', 'settings.json'));
@@ -229,7 +229,7 @@ function wakeHookFor(cwd, home) {
     if (up === d) break;
     d = up;
   }
-  return files.some((f) => { try { return WAKE_HOOK_RE.test(fs.readFileSync(f, 'utf8')); } catch (e) { return false; } });
+  return files.some((f) => { try { return re.test(fs.readFileSync(f, 'utf8')); } catch (e) { return false; } });
 }
 
 // 오케스트레이션을 켠 그룹의 대장들과 일꾼 상한(확장이 쓴다. 명령은 VS Code의 그룹·설정을 읽지 못한다): { max, leaders: { <세션 ID>: <그룹 이름> } }

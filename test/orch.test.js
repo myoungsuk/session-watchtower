@@ -857,6 +857,47 @@ test('hook-stop: 대장 깨우기 훅. 대장이 아니거나 열린 일꾼이 �
   assert.strictEqual(await hook(HL).p, 0, '열린 일꾼이 없으면 바로 끝난다');
 });
 
+test('훅 없는 대장 폴더 알림: 스위치가 켜져 있으면 폴더마다 한 번만 묻고, 보드에는 넣을 때까지 경고와 단추를 둔다', async () => {
+  const f = path.join(project, '.claude', 'settings.local.json');
+  const asks = () => stub.calls.filter((c) => c[0] === 'info' && c[2].includes('훅 넣기')).length;
+  const missing = async (id) => (await ext._test.boardPayload(id)).hooksMissing;
+  const tick = () => new Promise((r) => setTimeout(r, 100));
+  const n = asks();
+  try {
+    ext._test.setClaudeVersion('2.1.300');
+    ext._test.askLeadHooks(); await tick();
+    assert.strictEqual(asks(), n, '넣을 수 없는 옛 Claude Code에서는 묻지 않는다');
+    assert.strictEqual(await missing('gtest'), '');
+    ext._test.setClaudeVersion('2.1.347');
+    ext._test.askLeadHooks(); await tick();
+    assert.strictEqual(asks(), n + 1);
+    ext._test.askLeadHooks(); await tick();
+    assert.strictEqual(asks(), n + 1, '같은 폴더는 다시 묻지 않는다');
+    ext._test.askLeadHooks('gtest'); await tick();
+    assert.strictEqual(asks(), n + 2, '방금 스위치를 켠 그룹은 다시 묻는다');
+    assert.ok(!fs.existsSync(f), '고르지 않았으면 설정 파일을 만들지 않는다');
+    assert.strictEqual(await missing('gtest'), project, '보드 경고는 남는다');
+    assert.strictEqual(await missing('gnolead'), '', '스위치가 꺼진 그룹에는 없다');
+    // 예전 판이 깨우기 훅만 넣은 폴더도 빠진 것으로 본다
+    await ext._test.setWakeHook(project, true);
+    const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ hooks: { Stop: d.hooks.Stop } }));
+    assert.strictEqual(await missing('gtest'), project);
+    // 보드의 단추
+    await ext._test.addLeadHooks('gtest');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(f, 'utf8')), d);
+    assert.strictEqual(await missing('gtest'), '', '셋을 다 넣으면 경고가 사라진다');
+    // 사용자 설정에 넣어 둔 훅도 있는 것으로 본다
+    const user = path.join(home, '.claude', 'settings.json');
+    const old = fs.existsSync(user) ? fs.readFileSync(user) : null;
+    fs.renameSync(f, user);
+    try { assert.strictEqual(await missing('gtest'), ''); } finally { if (old) fs.writeFileSync(user, old); else fs.rmSync(user); }
+  } finally {
+    ext._test.setClaudeVersion(null);
+    fs.rmSync(f, { force: true });
+  }
+});
+
 test('깨우기 훅 넣기·빼기: 다른 설정은 두고 우리 Stop 훅만 넣고 뺀다. 훅이 있으면 "Watch: not running"을 말하지 않는다', async () => {
   const f = path.join(project, '.claude', 'settings.local.json');
   fs.mkdirSync(path.dirname(f), { recursive: true });
