@@ -660,7 +660,11 @@ How a leader should work:
     "wt-orch list" shows the conversation size of you and each worker (what every reply re-reads). When a conversation
     has grown 100k past its first reply, leader commands print a "Large:" line: close that worker after its task, or for yourself
     hand more work to workers and suggest /compact to the user when a piece of work is finished.
-    Mechanical work (searching, listing, copying) -> sonnet. Implementation, writing tests and review -> opus.
+    Pick the model by the work.
+    sonnet: searching, listing, copying, running tests that already exist and reporting the result, reading material and
+    summing it up, recording finished work. When such a test fails, that worker reports it and stops.
+    opus: implementation, writing tests, design, finding out why something fails, every review, and any work that
+    touches real equipment or a live server (running tests on it too).
   - Do not wait inside your own conversation: no sleep or polling loops (each check re-reads all of it).
     Run long jobs with run_in_background and wait for the completion notice, or give the job to a worker
     and wait for its idle notice.

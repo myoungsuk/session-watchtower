@@ -1069,6 +1069,10 @@ test('help는 세션 밖에서도 보이고, 세션 ID가 없으면 다른 명�
   let r = await run(['help'], '');
   assert.strictEqual(r.code, 0);
   assert.match(r.out, /notify_when_idle/);
+  // 모델 고르기: 시험 돌리기·읽고 정리·기록은 sonnet, 실패 원인·검토·실장비는 opus
+  const [sonnet, opus] = /Pick the model by the work\.([\s\S]*?)\n {4}opus:([\s\S]*?)\n {2}- /.exec(r.out).slice(1);
+  for (const x of [/running tests that already exist/, /summing it up/, /recording finished work/, /reports it and stops/]) assert.match(sonnet, x);
+  for (const x of [/why something fails/, /every review/, /real equipment or a live server/]) assert.match(opus, x);
   r = await run(['list'], '');
   assert.strictEqual(r.code, 1);
 });

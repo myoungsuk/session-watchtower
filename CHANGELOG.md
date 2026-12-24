@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.64.3
+
+- `wt-orch help` now tells the lead more exactly which model to open a worker with. It only named searching, listing and copying for Sonnet, so leads opened almost every worker with Opus. Running existing tests, reading and summing up material, and recording finished work are now listed for Sonnet too. Finding out why something fails, every review, and any work on real equipment or a live server stay with Opus. Leads that are already running are told to read the guide again the next time they use `wt-orch`.
+
 ## 0.64.2
 
 - If a group already had orchestration on when you updated, nothing told you that its folder lacked the new lead hooks. Watchtower now asks once per folder, in the window that has the lead's folder open, whether to add them. The group board shows a warning with an *Add the hooks* button until all three hooks are there. Nothing is written until you choose it, and neither appears when Claude Code is older than 2.1.327.
